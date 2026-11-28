@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+/archive/
+/dist/
+/inputs/bios/
+/inputs/umaf/
+/docs/validation/project-checks.json

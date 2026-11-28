@@ -1,0 +1,65 @@
+[
+  {
+    "label": "选择语言",
+    "exact_pixel_match": [
+      [
+        264,
+        238
+      ]
+    ]
+  },
+  {
+    "label": "设备管理器",
+    "exact_pixel_match": [
+      [
+        264,
+        276
+      ]
+    ]
+  },
+  {
+    "label": "启动管理器",
+    "exact_pixel_match": [
+      [
+        264,
+        295
+      ]
+    ]
+  },
+  {
+    "label": "启动维护管理器",
+    "exact_pixel_match": [
+      [
+        264,
+        314
+      ]
+    ]
+  },
+  {
+    "label": "继续",
+    "exact_pixel_match": [
+      [
+        264,
+        352
+      ]
+    ]
+  },
+  {
+    "label": "重置",
+    "exact_pixel_match": [
+      [
+        264,
+        371
+      ]
+    ]
+  },
+  {
+    "label": "此选项用于更改当前系统的语言",
+    "exact_pixel_match": [
+      [
+        800,
+        238
+      ]
+    ]
+  }
+]
