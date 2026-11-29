@@ -39,6 +39,8 @@ pwsh -File Start-UMAF-Preview.ps1 -QemuPath 'C:/tools/qemu/qemu-system-x86_64.ex
 
 脚本先按 `SHA256SUMS.txt` 校验包内 14 项交付文件，再建立临时 FAT 和 OVMF 副本。UiApp 调试断言、OVMF 帮助包及 DisplayEngine 列宽指令的预览补丁只作用于临时副本，不改磁盘上的 OVMF。QEMU 不包含实体机的 AMD CBS/PBS 菜单。
 
+“继续”表示退出 UMAF 并交回固件，正式 U 盘仍由固件继续引导。预览没有系统盘，所以正常选择“继续”会先清理会话并关闭 QEMU，避免落入 OVMF 自带的另一套界面。脚本仅在临时 FAT 创建 `UMAF_PREVIEW` 标记，正式目录和测试 ZIP 不含该标记；启动失败不会立即关窗。
+
 ## 包内文件
 
 | 文件 | 作用 |
@@ -64,6 +66,7 @@ pwsh -File Start-UMAF-Preview.ps1 -QemuPath 'C:/tools/qemu/qemu-system-x86_64.ex
 - 首页语言列表只显示一个“简体中文”。构建时对已知 UiApp 作受签名保护的等长修改，跳过平台语言枚举读取并使用内建 `zh-chs` 单项列表；内部兼容包保留，不修改固件的 NVRAM 语言变量。此包不提供英文/法语界面切换。
 - U 盘 HII 包在物理 END 前放置零计数 SKIP 填充，保留 END 于包末尾，兼容后续 `NewString/SetString`；不改变默认 OEM BIOS 重建布局。
 - 运行时包含当前 4240 条 ID/完整原文精确映射，跳过 2 个歧义键，处理已有及新增 HII 包；未匹配不改，不采用关键词模糊替换。
+- 退出时恢复本会话的动态 HII 译文和原字体、撤销控制台兼容入口。恢复前核对当前文本，保留其他组件后来写入的新值；字体备份失败不会先删旧字体，安装失败会回滚已移除项。仅支持字体专用 HII 列表，发现混装列表时在移除前拒绝启动。
 - 宽字形左右位图仍从记录偏移 3、22 开始，3 字节 Pad 位于末尾偏移 41，避免旧记录布局造成的缺笔、残点和下移。
 
 ## 验证与限制

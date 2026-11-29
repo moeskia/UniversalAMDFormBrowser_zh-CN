@@ -74,10 +74,14 @@ U 盘重建包还需支持固件运行时 `NewString/SetString`：在 `preserve_
 
 `dist/zh-CN/EFI/Boot/Bootx64.efi` 由 `src/wrap.c` 编译：
 
-1. 使用标准两阶段缓冲区字节长度查询，枚举并移除现有 simple-font 包列表；
-2. 注册新的窄/宽点阵字体，检查 `NewPackageList` 返回值；
-3. 从 FAT 根目录读取 `BootCore.efi`；
-4. 启用运行时 HII 汉化与控制台宽度兼容层，链式启动原版核心；核心返回时恢复原始控制台输出入口并清理通知与临时资源。
+1. 从当前加载镜像所在 FAT 根目录读取 `BootCore.efi`，并及时关闭文件和释放读取缓冲区；
+2. 完整导出原 simple-font 专用列表及其 DriverHandle，所有备份和新包分配成功后才移除原字体并注册新字体；混装其他 HII 类型时在移除前拒绝启动；
+3. 启用运行时 HII 汉化与控制台宽度兼容层，链式启动原版核心；
+4. 核心返回后停止通知，恢复仍保持本会话译文的动态字符串，保留外部后续更新；恢复控制台入口，移除注入字体并重新注册原字体列表。字体替换中途失败也会回滚已移除项。
+
+“继续”会退出当前 UMAF 会话，不是进入下一层设置。正常 U 盘退出后由固件继续引导。QEMU 预览未挂系统盘，且临时 OVMF 帮助文字在启动前已经被改写并缓存，不能把它当作 UMAF 返回后的正常中文菜单。因此预览脚本仅在临时 FAT 创建 `UMAF_PREVIEW`，包装器只在核心正常返回且清理成功后调用 `EfiResetShutdown` 结束预览；正式交付目录、清单及 ZIP 不包含该标记。
+
+本轮还以不含标记的临时 FAT 和未修补的原版 OVMF 单独验证普通返回路径：选择“继续”后 QEMU 保持运行，回到原生英文首页；再次进入原生设备管理器，RAM/TLS 名称、说明和页脚均完整恢复，未出现半截中文。该结果验证 QEMU 中的退出恢复，不代表已在目标硬件完成复验。
 
 `BootCore.efi` 必须在 FAT 根目录，与 UiApp 和其他驱动同级；不要放进 `EFI/Boot/`。字体和运行时映射均编译进包装器，不依赖实机上的 Python。
 
@@ -87,9 +91,9 @@ U 盘重建包还需支持固件运行时 `NewString/SetString`：在 `preserve_
 
 - Python 测试覆盖字体记录、图形字符衔接、全部译文字形覆盖、宽度/控制字符、HII 包重建与精确映射/歧义处理。
 - `tests/runtime_hii_probe.c` 使用 QEMU 的真实 HII 协议检查既有包 `EARLY`、新包 `NEW`、增加包 `ADD` 和未匹配 `UNKNOWN`，并检查重建包的 `NEW_STRING/SET_STRING`；本轮这些探针检查已通过，包含 END 对齐前后的正负对照。
-- `tests/runtime_console_probe.c` 检查宽度控制补回、宽/窄字格、重入、失败返回和临时内存释放等控制台兼容边界。
-- `capture.ps1` 抓取首页、语言列表、设备管理器和 RAM 磁盘条目说明，保存 `docs/previews/umaf-main.png`、`umaf-language.png`、`umaf-detail.png`、`umaf-device-manager.png` 和 `umaf-ram-disk.png`。抓图仅移动高亮、不保存设置。
-- 本轮已完成 QEMU/OVMF 首页、语言列表、设备页和 RAM 说明回归；`verify_preview.py` 对相应文字、箭头、边框四角及语言高亮值逐像素核对，报告写入 `docs/validation/font-pixels.json`。这是固定布局截图检查，不能代替实体机菜单验收。
+- `tests/runtime_console_probe.c` 检查宽度控制补回、宽/窄字格、重入、失败返回和临时内存释放等控制台兼容边界。`runtime_hii_restore_probe.c` 检查双语言恢复、备份 OOM、写入失败和外部更新保留；`runtime_font_probe.c` 检查字体备份、驱动绑定、失败回滚及混装列表拒绝。本轮原生故障探针和真实 QEMU HII/字体启停验证均已通过。
+- `capture.ps1` 抓取首页、语言列表、设备管理器和 RAM 磁盘条目说明，保存 `docs/previews/umaf-main.png`、`umaf-language.png`、`umaf-detail.png`、`umaf-device-manager.png`、`umaf-ram-disk.png` 和 `umaf-continue.png`。抓图仅移动高亮、不保存设置。
+- 本轮已完成 QEMU/OVMF 首页、语言列表、设备页和 RAM 说明回归；`verify_preview.py` 对相应文字、箭头、边框四角及语言高亮值逐像素核对，报告写入 `docs/validation/font-pixels.json`。其中新增“继续”高亮的像素检查，抓图脚本还核对选择后 QEMU 正常关闭、退出码为 0。这些固定布局及退出检查不能代替实体机菜单验收。
 
 **协议探针与 QEMU 界面回归通过，不等于实机复验通过。** 设备管理器截图来自 QEMU，不含实体设备的 CBS/PBS 页面；本轮修复仍需用户在目标设备复测。首轮实机照片只用于定位问题，未作为公开验证截图纳入仓库。
 

@@ -29,6 +29,7 @@ foreach ($name in 'OVMF_CODE_4M.fd', 'OVMF_VARS_4M.fd') {
 $port = 4620
 New-Item -ItemType Directory -Path (Join-Path $fat 'EFI\Boot') -Force | Out-Null
 Copy-Item -Recurse -Force (Join-Path $root 'dist\zh-CN\*') $fat
+New-Item -ItemType File -Path (Join-Path $fat 'UMAF_PREVIEW') | Out-Null
 
 # 断言入口只修改临时 FAT 副本。
 $ui = Join-Path $fat 'UiApp.efi'
@@ -92,7 +93,32 @@ try {
         $ramShot = Join-Path $work 'ram-disk.ppm'
         $writer.WriteLine("screendump $ramShot")
         Start-Sleep -Milliseconds 500
+        $writer.WriteLine('sendkey esc')
+        Start-Sleep -Milliseconds 500
+        for ($i = 0; $i -lt 3; $i++) {
+            $writer.WriteLine('sendkey down')
+            Start-Sleep -Milliseconds 300
+        }
+        Start-Sleep -Milliseconds 500
+        $continueShot = Join-Path $work 'continue.ppm'
+        $writer.WriteLine("screendump $continueShot")
+        Start-Sleep -Milliseconds 500
+        python -c "from PIL import Image; import sys; assert Image.open(sys.argv[1]).getpixel((264,352)) == (0,0,0), 'Continue was not selected'" $continueShot
+        if ($LASTEXITCODE -ne 0) { throw '未选中“继续”，已取消退出回归' }
+        $writer.WriteLine('sendkey ret')
+        Start-Sleep -Seconds 1
     } finally { $client.Dispose() }
+    if (-not $process.WaitForExit(15000)) {
+        $client = [Net.Sockets.TcpClient]::new('127.0.0.1', $port)
+        try {
+            $writer = [IO.StreamWriter]::new($client.GetStream())
+            $writer.AutoFlush = $true
+            $writer.WriteLine("screendump $work\continue-failed.ppm")
+            Start-Sleep -Milliseconds 500
+        } finally { $client.Dispose() }
+        throw "选择‘继续’后预览没有正常关闭；日志：$work"
+    }
+    if ($process.ExitCode -ne 0) { throw "预览退出码异常：$($process.ExitCode)" }
 } finally {
     if (-not $process.HasExited) { $process | Stop-Process -Force }
 }
@@ -110,7 +136,9 @@ image.crop((240, 225, 1040, 400)).resize((1600, 350), Image.Resampling.NEAREST).
 Image.open(sys.argv[3]).save(output / 'umaf-device-manager.png')
 Image.open(sys.argv[4]).save(output / 'umaf-ram-disk.png')
 Image.open(sys.argv[5]).save(output / 'umaf-language.png')
-'@ | python - $shot $preview $deviceShot $ramShot $languageShot
+Image.open(sys.argv[6]).save(output / 'umaf-continue.png')
+'@ | python - $shot $preview $deviceShot $ramShot $languageShot $continueShot
 if ($LASTEXITCODE -ne 0) { throw '预览图转换失败' }
 "预览图：$preview\umaf-main.png"
 "原始抓帧与日志：$work"
+'已验证：选择“继续”后 QEMU 正常退出，退出码 0。'

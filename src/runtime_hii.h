@@ -36,12 +36,22 @@ typedef struct RT_PENDING {
     struct RT_PENDING *Next;
 } RT_PENDING;
 
+typedef struct RT_CHANGE {
+    EFI_HANDLE Handle;
+    const RT_TRANSLATION *Entry;
+    struct RT_CHANGE *Next;
+    CHAR8 Language[1];
+} RT_CHANGE;
+
 static EFI_BOOT_SERVICES *gRuntimeBs;
 static RT_DATABASE *gRuntimeDb;
 static RT_STRING *gRuntimeString;
 static EFI_EVENT gRuntimeEvent;
 static EFI_HANDLE gRuntimeNotify[2];
 static RT_PENDING *gRuntimePending;
+static RT_CHANGE *gRuntimeChanges;
+static CHAR16 *gRuntimeRestoreText;
+static UINTN gRuntimeRestoreBytes;
 static BOOLEAN gRuntimeBusy;
 static UINTN gRuntimeChanged;
 static UINTN gRuntimeFailures;
@@ -50,6 +60,17 @@ static BOOLEAN RuntimeTextEqual(const CHAR16 *a, const CHAR16 *b)
 {
     while (*a && *a == *b) { a++; b++; }
     return *a == *b;
+}
+
+static RT_CHANGE *RuntimeFindChange(EFI_HANDLE handle, UINT16 id, const CHAR8 *language)
+{
+    for (RT_CHANGE *change = gRuntimeChanges; change; change = change->Next) {
+        if (change->Handle != handle || change->Entry->Id != id) continue;
+        UINTN index = 0;
+        while (language[index] && language[index] == change->Language[index]) index++;
+        if (language[index] == change->Language[index]) return change;
+    }
+    return 0;
 }
 
 static void RuntimeTranslateHandle(EFI_HANDLE handle)
@@ -85,9 +106,25 @@ static void RuntimeTranslateHandle(EFI_HANDLE handle)
             for (UINTN index = first; index < last; index++) {
                 const RT_TRANSLATION *entry = &gRuntimeTranslations[index];
                 if (!RuntimeTextEqual(source, entry->Source)) continue;
+                RT_CHANGE *change = RuntimeFindChange(handle, (UINT16)id, language);
+                BOOLEAN isNew = change == 0;
+                if (isNew) {
+                    UINTN length = (UINTN)(end - language);
+                    status = gRuntimeBs->AllocatePool(EfiBootServicesData, sizeof(*change) + length, (void **)&change);
+                    if (EFI_ERROR(status)) { gRuntimeFailures++; break; }
+                    change->Handle = handle;
+                    for (UINTN byte = 0; byte <= length; byte++) change->Language[byte] = language[byte];
+                }
                 status = gRuntimeString->SetString(gRuntimeString, handle, (UINT16)id, language, entry->Translation, 0);
-                if (EFI_ERROR(status)) gRuntimeFailures++;
-                else gRuntimeChanged++;
+                if (EFI_ERROR(status)) {
+                    gRuntimeFailures++;
+                    if (isNew) gRuntimeBs->FreePool(change);
+                } else {
+                    // Exact-source matching makes the immutable mapping our original-text backup.
+                    change->Entry = entry;
+                    if (isNew) { change->Next = gRuntimeChanges; gRuntimeChanges = change; }
+                    gRuntimeChanged++;
+                }
                 break;
             }
         }
@@ -150,6 +187,25 @@ static void RuntimeHiiStop(void)
         gRuntimePending = pending->Next;
         gRuntimeBs->FreePool(pending);
     }
+    while (gRuntimeChanges) {
+        RT_CHANGE *change = gRuntimeChanges;
+        gRuntimeChanges = change->Next;
+        UINTN size = gRuntimeRestoreBytes;
+        EFI_STATUS status = gRuntimeString->GetString(gRuntimeString, change->Language, change->Handle,
+                                                      change->Entry->Id, gRuntimeRestoreText, &size, 0);
+        // Keep third-party updates and ignore packages removed during the session.
+        if (!EFI_ERROR(status) && RuntimeTextEqual(gRuntimeRestoreText, change->Entry->Translation)) {
+            status = gRuntimeString->SetString(gRuntimeString, change->Handle, change->Entry->Id,
+                                               change->Language, change->Entry->Source, 0);
+            if (EFI_ERROR(status)) gRuntimeFailures++;
+        }
+        gRuntimeBs->FreePool(change);
+    }
+    if (gRuntimeRestoreText) {
+        gRuntimeBs->FreePool(gRuntimeRestoreText);
+        gRuntimeRestoreText = 0;
+    }
+    gRuntimeRestoreBytes = 0;
 }
 
 static EFI_STATUS RuntimeHiiStart(EFI_BOOT_SERVICES *bs)
@@ -161,8 +217,17 @@ static EFI_STATUS RuntimeHiiStart(EFI_BOOT_SERVICES *bs)
     if (EFI_ERROR(status)) return status;
     status = bs->LocateProtocol(&stringGuid, 0, (void **)&gRuntimeString);
     if (EFI_ERROR(status)) return status;
+    // Reserve the restore scratch buffer before changing any firmware strings.
+    for (UINTN index = 0; index < sizeof(gRuntimeTranslations) / sizeof(*gRuntimeTranslations); index++) {
+        UINTN length = 0;
+        while (gRuntimeTranslations[index].Translation[length]) length++;
+        UINTN bytes = (length + 1) * sizeof(CHAR16);
+        if (bytes > gRuntimeRestoreBytes) gRuntimeRestoreBytes = bytes;
+    }
+    status = bs->AllocatePool(EfiBootServicesData, gRuntimeRestoreBytes, (void **)&gRuntimeRestoreText);
+    if (EFI_ERROR(status)) { gRuntimeRestoreBytes = 0; return status; }
     status = bs->CreateEvent(EVT_NOTIFY_SIGNAL, TPL_CALLBACK, RuntimeProcessPending, 0, &gRuntimeEvent);
-    if (EFI_ERROR(status)) return status;
+    if (EFI_ERROR(status)) { RuntimeHiiStop(); return status; }
     status = gRuntimeDb->RegisterPackageNotify(gRuntimeDb, 0x04, 0, RuntimePackageAdded, 0x01, &gRuntimeNotify[0]);
     if (EFI_ERROR(status)) { RuntimeHiiStop(); return status; }
     status = gRuntimeDb->RegisterPackageNotify(gRuntimeDb, 0x04, 0, RuntimePackageAdded, 0x08, &gRuntimeNotify[1]);

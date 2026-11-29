@@ -10,7 +10,7 @@ Chinese localization and native bitmap font fixes for UMAF, with firmware patch 
 
 ![UMAF 简体中文首页，QEMU/OVMF 实际抓帧](docs/previews/umaf-main.png)
 
-[查看字体局部放大图](docs/previews/umaf-detail.png) · [语言列表截图](docs/previews/umaf-language.png) · [设备管理器回归截图](docs/previews/umaf-device-manager.png) · [RAM 磁盘说明截图](docs/previews/umaf-ram-disk.png) · [字体实现说明](docs/FONT-NOTES.md) · [更新记录](CHANGELOG.md) · [第三方来源与许可](THIRD_PARTY_NOTICES.md)
+[查看字体局部放大图](docs/previews/umaf-detail.png) · [语言列表截图](docs/previews/umaf-language.png) · [设备管理器回归截图](docs/previews/umaf-device-manager.png) · [RAM 磁盘说明截图](docs/previews/umaf-ram-disk.png) · [退出前高亮截图](docs/previews/umaf-continue.png) · [字体实现说明](docs/FONT-NOTES.md) · [更新记录](CHANGELOG.md) · [第三方来源与许可](THIRD_PARTY_NOTICES.md)
 
 以上均为 QEMU/OVMF 回归截图，不是修复后的实机复验记录；QEMU 不包含实体设备的 AMD CBS/PBS 页面。
 
@@ -37,6 +37,7 @@ Chinese localization and native bitmap font fixes for UMAF, with firmware patch 
 - OneOf 高亮值：旧 DisplayEngine 的打印返回宽度使用码点数，导致后续清屏覆盖双列中文。`patch_display_width.py` 在唯一已知原指令签名保护下作局部等长修复，保留实际显示列宽；UMAF 与配套 OVMF 两条路径的 A/B 验证已通过。未知、重复或已修补签名会拒绝处理，不作为其他版本的通用补丁。
 - 动态 HII 兼容：U 盘静态包的剩余空间使用零计数 SKIP 块放在物理 END 前，保证固件后续 `NewString/SetString` 能正确读取新增值；仅作用于 `preserve_width=False` 分支，默认 OEM BIOS 重建布局保持不变。
 - 动态菜单：从翻译表生成当前 4240 条“字符串 ID + 完整原文”精确映射，通过 `HiiString` 更新已存在和后来注册的字符串包；跳过 2 个歧义键，未命中保持原文，不使用关键词模糊替换。汉化层只改 RAM 中的 HII 字符串，不刷写 BIOS、不写配置变量；UMAF 自身的设置保存功能仍可能改变设备配置。
+- 会话退出：保存原字体列表及驱动绑定，退出时恢复本会话的动态 HII 修改和字体，并撤销控制台兼容入口；不会覆盖后来由其他组件修改的字符串。原字体若与其他 HII 包混装，则在移除前拒绝启动，避免破坏旧句柄。
 - OEM BIOS 路径保持独立：本轮 U 盘修复未改变现有两份 BIOS 镜像及原生字体流程。该流程仍以 16×19 宽记录覆盖 888 个非 ASCII 译文字符，保持原包 299 个窄字形、1244 个宽字形的容量，不能与 U 盘新字体的 155/877 混用。
 
 `i18n/` 共 49 个 CSV、5354 条数据行，包含空白项和不同包中的重复文本，不能理解为 5354 条独立译文。技术缩写、单位、变量及格式占位符按用途保留。
@@ -55,7 +56,7 @@ python src/verify_preview.py
 
 Python 回归测试检查字形记录布局、UEFI 图形字符、全部译文字形覆盖、宽窄 run 与控制字符、HII 包重建、运行时映射的歧义处理及列宽及单项语言列表指令补丁的签名保护。本轮已完成 QEMU/OVMF 首页、语言列表、设备页和 RAM 说明回归，逐像素核对涵盖文字、箭头、边框四角、语言高亮值及单项语言弹窗，结果见 [font-pixels.json](docs/validation/font-pixels.json)。它验证当前截图，重新运行 QEMU 抓图后才能验证新构建的显示结果。
 
-另有 `tests/runtime_hii_probe.c` 在 QEMU 中测试真实 HII 协议：既有包 `EARLY`、新包 `NEW`、增加包 `ADD`、未匹配 `UNKNOWN`，以及重建包的 `NEW_STRING/SET_STRING` 检查已通过。`tests/runtime_console_probe.c` 检查宽度控制补回、重入和临时内存等控制台兼容边界。协议/控制台探针和 QEMU 界面回归均不能替代实体机验收，修复后的实机显示仍待复验。
+另有 `tests/runtime_hii_probe.c` 在 QEMU 中测试真实 HII 协议：既有包 `EARLY`、新包 `NEW`、增加包 `ADD`、未匹配 `UNKNOWN`、重建包 `NEW_STRING/SET_STRING`，以及退出恢复、外部更新保留和再次启动均已通过。`runtime_console_probe.c`、`runtime_hii_restore_probe.c`、`runtime_font_probe.c` 分别检查控制台、动态译文恢复和字体备份/回滚；字体也完成真实 QEMU HII 启停验证。协议/控制台探针和 QEMU 界面回归均不能替代实体机验收，修复后的实机显示仍待复验。
 
 GitHub Actions 执行上述 Python 检查，不执行私有输入的完整固件构建，也不启动或刷写设备。
 
@@ -143,13 +144,15 @@ pwsh -NoProfile -File src/capture.ps1
 python src/verify_preview.py
 ```
 
-`capture.ps1` 同样接受 `-QemuPath`、`-OvmfDirectory`。它使用独立临时目录及本机 TCP 端口 4620，原始 PPM 和串口日志保存在输出的临时目录；PNG 更新到 `docs/previews/`，单项语言列表截图为 `umaf-language.png`，设备管理器截图为 `umaf-device-manager.png`，选中 RAM 磁盘条目的说明截图为 `umaf-ram-disk.png`。抓图仅移动高亮、不保存设置。逐像素检查针对当前 1280×800 界面布局，布局改变时应同步审查坐标。
+`capture.ps1` 同样接受 `-QemuPath`、`-OvmfDirectory`。它使用独立临时目录及本机 TCP 端口 4620，原始 PPM 和串口日志保存在输出的临时目录；PNG 更新到 `docs/previews/`，单项语言列表截图为 `umaf-language.png`，设备管理器截图为 `umaf-device-manager.png`，选中 RAM 磁盘条目的说明截图为 `umaf-ram-disk.png`，退出前高亮截图为 `umaf-continue.png`。脚本核对确已选中“继续”，再按回车并检查 QEMU 在 15 秒内以退出码 0 结束。抓图仅移动高亮、不保存设置。逐像素检查针对当前 1280×800 界面布局，布局改变时应同步审查坐标。
 
 ## U 盘实机复验
 
 将本地 `dist/zh-CN/` 内的内容完整复制到 FAT32 U 盘根目录，保留 `EFI/Boot/Bootx64.efi` 的层级；`BootCore.efi`、`UiApp.efi`、`DisplayEngine.efi` 和 `SetupBrowser.efi` 位于分区根目录。更新测试包时整体替换旧包，避免混用旧静态模块与新启动器。此测试不需要复制或刷写 `dist/firmware/` 中的镜像。
 
 首轮先浏览并拍照检查语言选项、帮助文字换行、框线/箭头和设备管理器各项说明，不修改或保存设置。运行时汉化只对精确匹配的字符串生效；不同 BIOS 新增或变更的原文会保留原样，需要据实补充翻译与验证。
+
+“继续”表示退出 UMAF，把控制权交回固件继续引导。正式 U 盘保留此行为；QEMU 预览没有系统盘，因此正常选择“继续”会结束预览并关闭 QEMU。预览脚本只在临时 FAT 中创建 `UMAF_PREVIEW` 标记，正式启动包不包含该文件。
 
 ## 使用范围与限制
 

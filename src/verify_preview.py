@@ -11,7 +11,7 @@ BLACK = (0, 0, 0)
 BLUE = (0, 0, 152)
 WHITE = (255, 255, 255)
 pages = {name: Image.open(ROOT / f"docs/previews/umaf-{name}.png").convert("RGB")
-         for name in ("main", "language", "device-manager", "ram-disk")}
+         for name in ("main", "language", "device-manager", "ram-disk", "continue")}
 labels = {
     "main": [
         ("选择语言", 264, 238, BLACK),
@@ -31,6 +31,7 @@ labels = {
         ("└", 584, 409, (152, 152, 152)),
         ("┘", 680, 409, (152, 152, 152)),
     ],
+    "continue": [("继续", 264, 352, (152, 152, 152))],
     "device-manager": [
         ("设备管理器", 592, 124, WHITE),
         ("设备列表", 264, 181, BLUE),

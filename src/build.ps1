@@ -6,6 +6,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Path $PSScriptRoot -Parent
 $source = Join-Path $root 'inputs\umaf'
 $dist = Join-Path $root 'dist\zh-CN'
+if (Test-Path -LiteralPath (Join-Path $dist 'UMAF_PREVIEW')) { throw '正式启动包不能包含预览标记 UMAF_PREVIEW' }
 
 foreach ($line in Get-Content -LiteralPath (Join-Path $root 'inputs\SHA256SUMS.txt')) {
     $expected, $relative = $line -split '  ', 2
@@ -55,6 +56,7 @@ try {
     Copy-Item (Join-Path $root 'src\wrap.c') (Join-Path $tmp 'wrap.c') -Force
     Copy-Item (Join-Path $root 'src\runtime_hii.h') $tmp -Force
     Copy-Item (Join-Path $root 'src\runtime_console.h') $tmp -Force
+    Copy-Item (Join-Path $root 'src\runtime_font.h') $tmp -Force
     Push-Location $tmp
     try {
         # --no-insert-timestamp：去掉 PE 头时间戳，保证重复构建得到相同字节

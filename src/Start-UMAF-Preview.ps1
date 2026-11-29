@@ -98,6 +98,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $source 'BootCore.efi') -Destination $fatRoot -Force
     Copy-Item -LiteralPath (Join-Path $source 'SetupBrowser.efi') -Destination $fatRoot -Force
     Copy-Item -LiteralPath (Join-Path $source 'DisplayEngine.efi') -Destination $fatRoot -Force
+    New-Item -ItemType File -Path (Join-Path $fatRoot 'UMAF_PREVIEW') | Out-Null
 
     # 预览副本只把 UiApp 的调试断言入口改为 ret；原文件保持不变。
     $uiBytes = [IO.File]::ReadAllBytes($uiApp)

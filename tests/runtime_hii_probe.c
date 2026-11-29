@@ -71,6 +71,14 @@ static BOOLEAN ProbeTranslated(EFI_HANDLE handle, const CHAR16 *original)
     return RuntimeTextEqual(actual, original);
 }
 
+static BOOLEAN ProbeText(EFI_HANDLE handle, UINT16 id, const CHAR16 *expected)
+{
+    CHAR16 actual[256];
+    UINTN size = sizeof(actual);
+    EFI_STATUS status = gRuntimeString->GetString(gRuntimeString, (const CHAR8 *)"en-US", handle, id, actual, &size, 0);
+    return !EFI_ERROR(status) && RuntimeTextEqual(actual, expected);
+}
+
 EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
 {
     (void)image;
@@ -102,6 +110,12 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
     gRuntimeBs->FreePool(package);
     if (EFI_ERROR(status) || !ProbeTranslated(late, L"RAM Disk Configuration")) goto fail;
     ProbeReport("RUNTIME ADD_PACK PASS\n");
+    UINTN backups = 0;
+    for (RT_CHANGE *change = gRuntimeChanges; change; change = change->Next) {
+        if (change->Handle == late && change->Entry->Id == 2) backups++;
+    }
+    if (backups != 1) goto fail;
+    ProbeReport("RUNTIME BACKUP DEDUP PASS\n");
     package = ProbePackage(0x29390003, L"KEEP UNKNOWN SOURCE");
     if (!package) goto fail;
     status = add(database, package, 0, &unknown);
@@ -133,10 +147,26 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
     status = gRuntimeString->GetString(gRuntimeString, (const CHAR8 *)"en-US", rebuilt, newId, dynamic, &dynamicSize, 0);
     if (EFI_ERROR(status) || !RuntimeTextEqual(dynamic, L"UPDATED STRING VISIBLE")) goto fail;
     ProbeReport("RUNTIME REBUILT SET_STRING PASS\n");
+    status = gRuntimeString->SetString(gRuntimeString, early, 2, (const CHAR8 *)"en-US", L"EXTERNAL UPDATE", 0);
+    if (EFI_ERROR(status)) goto fail;
+    if (EFI_ERROR(remove(database, unknown))) goto fail;
+    unknown = 0;
     RuntimeHiiStop();
+    if (!ProbeText(late, 2, L"RAM Disk Configuration") ||
+        !ProbeText(late, 3, L"Press <Enter> to add/remove RAM disks.")) goto fail;
+    ProbeReport("RUNTIME RESTORE ORIGINAL PASS\n");
+    if (!ProbeText(early, 2, L"EXTERNAL UPDATE") ||
+        !ProbeText(rebuilt, newId, L"UPDATED STRING VISIBLE")) goto fail;
+    ProbeReport("RUNTIME KEEP EXTERNAL UPDATE PASS\n");
+    if (gRuntimeChanges || gRuntimePending || gRuntimeRestoreText || gRuntimeRestoreBytes ||
+        gRuntimeNotify[0] || gRuntimeNotify[1] || gRuntimeEvent) goto fail;
+    ProbeReport("RUNTIME RESTORE CLEANUP PASS\n");
+    if (EFI_ERROR(RuntimeHiiStart(gRuntimeBs)) || !ProbeTranslated(late, L"RAM Disk Configuration")) goto fail;
+    RuntimeHiiStop();
+    if (!ProbeText(late, 2, L"RAM Disk Configuration")) goto fail;
+    ProbeReport("RUNTIME RESTART PASS\n");
     remove(database, early);
     remove(database, late);
-    remove(database, unknown);
     remove(database, rebuilt);
     ProbeReport("RUNTIME ALL PASS\n");
     for (;;) __asm__ volatile ("hlt");
