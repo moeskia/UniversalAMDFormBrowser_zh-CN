@@ -196,7 +196,7 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
     if (EFI_ERROR(status)) goto fail;
     if (EFI_ERROR(remove(database, unknown))) goto fail;
     unknown = 0;
-    RuntimeHiiStop();
+    if (EFI_ERROR(RuntimeHiiStop())) goto fail;
     if (!ProbeText(late, 2, L"RAM Disk Configuration") ||
         !ProbeText(late, 3, L"Press <Enter> to add/remove RAM disks.") ||
         !ProbeText(high, 60000, L"RAM Disk Configuration") ||
@@ -210,7 +210,7 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
         gRuntimeReadText || gRuntimeOriginalGetString || gRuntimeReadBusy) goto fail;
     ProbeReport("RUNTIME RESTORE CLEANUP PASS\n");
     if (EFI_ERROR(RuntimeHiiStart(gRuntimeBs)) || !ProbeTranslated(late, L"RAM Disk Configuration")) goto fail;
-    RuntimeHiiStop();
+    if (EFI_ERROR(RuntimeHiiStop())) goto fail;
     if (!ProbeText(late, 2, L"RAM Disk Configuration")) goto fail;
     ProbeReport("RUNTIME RESTART PASS\n");
     remove(database, early);

@@ -122,8 +122,7 @@ static EFI_STATUS EFIAPI RuntimeReadGetString(const void *self, const CHAR8 *lan
     gRuntimeReadBusy = TRUE;
     UINTN sourceSize = RUNTIME_SOURCE_BYTES;
     void *sourceFont = 0;
-    EFI_STATUS status = read(self, language, handle, id, gRuntimeReadText, &sourceSize,
-                             font && text && *size ? &sourceFont : 0);
+    EFI_STATUS status = read(self, language, handle, id, gRuntimeReadText, &sourceSize, 0);
     if (EFI_ERROR(status) && status != EFI_BUFFER_TOO_SMALL) {
         if (sourceFont) gRuntimeBs->FreePool(sourceFont);
         gRuntimeReadBusy = FALSE;
@@ -141,6 +140,18 @@ static EFI_STATUS EFIAPI RuntimeReadGetString(const void *self, const CHAR8 *lan
         if (sourceFont) gRuntimeBs->FreePool(sourceFont);
         gRuntimeReadBusy = FALSE;
         return EFI_BUFFER_TOO_SMALL;
+    }
+    if (font) {
+        sourceSize = RUNTIME_SOURCE_BYTES;
+        status = read(self, language, handle, id, gRuntimeReadText, &sourceSize, &sourceFont);
+        if (EFI_ERROR(status) && status != EFI_BUFFER_TOO_SMALL) {
+            if (sourceFont) gRuntimeBs->FreePool(sourceFont);
+            gRuntimeReadBusy = FALSE;
+            return status;
+        }
+        if (status != EFI_SUCCESS || sourceSize < sizeof(CHAR16) || sourceSize > RUNTIME_SOURCE_BYTES ||
+            sourceSize % sizeof(CHAR16) || gRuntimeReadText[sourceSize / sizeof(CHAR16) - 1] ||
+            RuntimeLookupText(id, gRuntimeReadText) != entry) goto original;
     }
     gRuntimeBs->CopyMem(text, (void *)entry->Translation, required);
     *size = required;
@@ -262,8 +273,9 @@ static EFI_STATUS EFIAPI RuntimePackageAdded(UINT8 type, const EFI_GUID *guid, c
     return EFI_SUCCESS;
 }
 
-static void RuntimeHiiStop(void)
+static EFI_STATUS RuntimeHiiStop(void)
 {
+    EFI_STATUS result = EFI_SUCCESS;
     if (gRuntimeOriginalGetString && gRuntimeString->GetString == RuntimeReadGetString)
         gRuntimeString->GetString = gRuntimeOriginalGetString;
     for (UINTN index = 0; index < 2; index++) {
@@ -291,7 +303,10 @@ static void RuntimeHiiStop(void)
         if (!EFI_ERROR(status) && RuntimeTextEqual(gRuntimeRestoreText, change->Entry->Translation)) {
             status = gRuntimeString->SetString(gRuntimeString, change->Handle, change->Entry->Id,
                                                change->Language, change->Entry->Source, 0);
-            if (EFI_ERROR(status)) gRuntimeFailures++;
+            if (EFI_ERROR(status)) {
+                gRuntimeFailures++;
+                if (!EFI_ERROR(result)) result = status;
+            }
         }
         gRuntimeBs->FreePool(change);
     }
@@ -306,6 +321,7 @@ static void RuntimeHiiStop(void)
     }
     gRuntimeOriginalGetString = 0;
     gRuntimeReadBusy = FALSE;
+    return result;
 }
 
 static EFI_STATUS RuntimeHiiStart(EFI_BOOT_SERVICES *bs)

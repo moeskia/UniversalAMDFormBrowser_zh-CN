@@ -9,7 +9,7 @@ static UINT16 currentId = 60000;
 static RT_STRING strings;
 static RT_DATABASE database;
 static UINTN allocations, frees, failSize, rawReads, writes;
-static BOOLEAN failFont, reenter;
+static BOOLEAN failFont, reenter, changeOnFont;
 
 static UINTN TextBytes(const CHAR16 *text)
 {
@@ -55,6 +55,10 @@ static EFI_STATUS EFIAPI Read(const void *self, const CHAR8 *language, EFI_HANDL
         UINTN nestedSize = sizeof(nested);
         assert(strings.GetString(self, language, handle, id, nested, &nestedSize, 0) == EFI_SUCCESS);
         assert(RuntimeTextEqual(nested, current));
+    }
+    if (font && changeOnFont) {
+        changeOnFont = FALSE;
+        memcpy(current, L"CHANGED DURING FONT READ", sizeof(L"CHANGED DURING FONT READ"));
     }
     UINTN required = TextBytes(current);
     if (*size < required) { *size = required; return EFI_BUFFER_TOO_SMALL; }
@@ -186,10 +190,13 @@ int main(void)
     CHAR16 untouched[8];
     memset(untouched, 0x44, sizeof(untouched));
     UINTN tooSmall = TextBytes(current), before = allocations - frees;
+    UINTN allocationsBefore = allocations, readsBefore = rawReads;
     void *font = (void *)0xAABB;
+    failFont = TRUE;
     assert(strings.GetString(&strings, (const CHAR8 *)"en-US", (EFI_HANDLE)1, currentId, untouched, &tooSmall, &font) == EFI_BUFFER_TOO_SMALL);
     assert(tooSmall == TextBytes(colon->Translation) && untouched[0] == 0x4444 && font == (void *)0xAABB);
-    assert(allocations - frees == before);
+    assert(allocations - frees == before && allocations == allocationsBefore && rawReads == readsBefore + 1);
+    failFont = FALSE;
 
     Source(60000, L"Confirm"); assert(!RuntimeLookupText(currentId, current)); CheckRead(current);
     Source(60000, L"English"); assert(!RuntimeLookupText(currentId, current)); CheckRead(current);
@@ -255,21 +262,27 @@ int main(void)
     before = allocations - frees;
     assert(strings.GetString(&strings, (const CHAR8 *)"en-US", (EFI_HANDLE)1, currentId, output, &size, &font) == EFI_OUT_OF_RESOURCES);
     assert(font == (void *)0xAABB && allocations - frees == before);
-    failFont = FALSE; reenter = TRUE;
+    failFont = FALSE; changeOnFont = TRUE; size = sizeof(output);
+    assert(strings.GetString(&strings, (const CHAR8 *)"en-US", (EFI_HANDLE)1, currentId, output, &size, &font) == EFI_SUCCESS);
+    assert(!changeOnFont && RuntimeTextEqual(output, L"CHANGED DURING FONT READ") && font != (void *)0xAABB);
+    Free(font); font = (void *)0xAABB;
+    assert(allocations - frees == before);
+    Source(currentId, L"RAM Disk Configuration");
+    reenter = TRUE;
     CheckRead(ram->Translation);
     assert(!reenter && rawReads > 0);
-    RuntimeHiiStop();
+    assert(RuntimeHiiStop() == EFI_SUCCESS);
     assert(strings.GetString == Read && !gRuntimeOriginalGetString && !gRuntimeReadText && allocations == frees);
     CheckRead(current);
     assert(RuntimeHiiStart(&bs) == EFI_SUCCESS);
     strings.GetString = LaterRead;
-    RuntimeHiiStop();
+    assert(RuntimeHiiStop() == EFI_SUCCESS);
     assert(strings.GetString == LaterRead && !gRuntimeOriginalGetString && !gRuntimeReadText && allocations == frees);
     CheckRead(current);
     assert(RuntimeHiiStart(&bs) == EFI_SUCCESS);
     assert(gRuntimeOriginalGetString == LaterRead);
     CheckRead(ram->Translation);
-    RuntimeHiiStop();
+    assert(RuntimeHiiStop() == EFI_SUCCESS);
     assert(strings.GetString == LaterRead && allocations == frees);
     puts("RUNTIME HII READ ALL PASS");
     return 0;

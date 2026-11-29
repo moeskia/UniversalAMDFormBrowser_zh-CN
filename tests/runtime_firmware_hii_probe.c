@@ -137,7 +137,9 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
     ProbeCount("FIRMWARE TRANSLATIONS PASS ", changed);
     ProbeCount("FIRMWARE CRLF HELP PASS ", newlines);
     ProbeCount("FIRMWARE TWO STEP GET_STRING PASS ", FIRMWARE_STRINGS);
-    RuntimeHiiStop();
+    stage = "runtime stop";
+    gProbeStatus = RuntimeHiiStop();
+    if (EFI_ERROR(gProbeStatus)) goto cleanup;
     stage = "byte-exact original restore";
     if (!ProbeAll(FALSE, &changed, &newlines)) goto cleanup;
     ProbeCount("FIRMWARE ORIGINAL RESTORE PASS ", FIRMWARE_STRINGS);

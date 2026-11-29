@@ -109,7 +109,7 @@ int main(void)
     memcpy(current[1][0], original[0], TextBytes(original[0]));
     RuntimeTranslateHandle((EFI_HANDLE)1);
     assert(writes == 5 && BackupCount() == 4);
-    RuntimeHiiStop();
+    assert(RuntimeHiiStop() == EFI_SUCCESS);
     assert(RuntimeTextEqual(current[0][0], L"EXTERNAL UPDATE"));
     assert(RuntimeTextEqual(current[1][0], original[0]));
     for (UINTN lang = 0; lang < 2; lang++) assert(RuntimeTextEqual(current[lang][1], original[1]));
@@ -117,18 +117,30 @@ int main(void)
     failBackup = TRUE;
     RuntimeTranslateHandle((EFI_HANDLE)1);
     assert(writes == 0 && BackupCount() == 0);
-    RuntimeHiiStop();
+    assert(RuntimeHiiStop() == EFI_SUCCESS);
     Reset();
     failWrite = TRUE;
     RuntimeTranslateHandle((EFI_HANDLE)1);
     assert(writes == 4 && BackupCount() == 0);
-    RuntimeHiiStop();
+    assert(RuntimeHiiStop() == EFI_SUCCESS);
+    Reset();
+    RuntimeTranslateHandle((EFI_HANDLE)1);
+    assert(writes == 4 && BackupCount() == 4);
+    UINTN failures = gRuntimeFailures;
+    failWrite = TRUE;
+    assert(RuntimeHiiStop() == EFI_DEVICE_ERROR);
+    assert(writes == 8 && gRuntimeFailures == failures + 4 && BackupCount() == 0);
+    assert(allocations == frees && !gRuntimeRestoreText);
+    for (UINTN lang = 0; lang < 2; lang++)
+        for (UINTN id = 0; id < 2; id++) assert(!RuntimeTextEqual(current[lang][id], original[id]));
+    failWrite = FALSE;
+    assert(RuntimeHiiStop() == EFI_SUCCESS && writes == 8 && allocations == frees);
     Reset();
     RuntimeTranslateHandle((EFI_HANDLE)1);
     removed = TRUE;
-    RuntimeHiiStop();
+    assert(RuntimeHiiStop() == EFI_SUCCESS);
     assert(writes == 4 && allocations == frees && !gRuntimeChanges && !gRuntimeRestoreText);
-    RuntimeHiiStop();
+    assert(RuntimeHiiStop() == EFI_SUCCESS);
     puts("RUNTIME HII RESTORE ALL PASS");
     return 0;
 }

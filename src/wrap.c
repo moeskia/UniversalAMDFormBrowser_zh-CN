@@ -66,7 +66,10 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
     ranCore = !EFI_ERROR(status);
 
 cleanup:
-    if (hiiStarted) RuntimeHiiStop();
+    if (hiiStarted) {
+        EFI_STATUS restored = RuntimeHiiStop();
+        if (!EFI_ERROR(status) && EFI_ERROR(restored)) status = restored;
+    }
     if (consoleStarted) RuntimeConsoleStop();
     if (fontStarted) {
         EFI_STATUS restored = RuntimeFontStop();
