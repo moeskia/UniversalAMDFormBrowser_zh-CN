@@ -10,10 +10,10 @@
   "text_translation_changes": 4074,
   "width_control_only_changes": 2,
   "source_oracle": "scoped CSV rows plus uefi_text.console_text; CRLF/CR folded only for source validation; no runtime lookup helper",
-  "runtime_hii_sha256": "4bfddf77658ad56a75c0608b4f50fb468eef9e8e2aca4fff52ddf9c70466c8f6",
+  "runtime_hii_sha256": "4147862ad788a1daca88f9be30620b703ee37e63dc39b6620fe35f9d8a9cb8c9",
   "runtime_dictionary_sha256": "bdbe9b2d0f27ced21f32883bb55379181e76a1650399163aa40918ce26711072",
   "probe_source_sha256": "9c86c763d03f2f271ac676ec2cf86606308d0b6f283614c05c7646c81c7ab5b1",
-  "efi_sha256": "09690a1a1e12608febe1c374352d2b991ab3ca5e58082ca130fb630c34737dcb",
+  "efi_sha256": "fc014ae0549e3fa39521d03622e9080aca175dd6179e78da2cf61d0cc83882b6",
   "test_date": "2026-11-29",
   "scope": "Unmodified target BIOS string packages replayed through real QEMU/OVMF HII; no OEM driver execution or physical menu display validation.",
   "qemu_log": "FIRMWARE ORIGINAL PACKAGES 28\nFIRMWARE ORIGINAL STRINGS PASS 4912\nFIRMWARE TRANSLATIONS PASS 4076\nFIRMWARE CRLF HELP PASS 45\nFIRMWARE TWO STEP GET_STRING PASS 4912\nFIRMWARE ORIGINAL RESTORE PASS 4912\nFIRMWARE CLEANUP PASS\nFIRMWARE ALL PASS\n",
@@ -22,7 +22,7 @@
   "runtime_stop_return_checked": true,
   "result": "pass",
   "runtime_probe_log": "RUNTIME EARLY PASS\nRUNTIME NEW_PACK PASS\nRUNTIME ADD_PACK PASS\nRUNTIME BACKUP DEDUP PASS\nRUNTIME UNKNOWN SOURCE PASS\nRUNTIME HIGH ID EXACT SIZE PASS\nRUNTIME REBUILT NEW_STRING PASS\nRUNTIME REBUILT SET_STRING PASS\nRUNTIME LIVE NEW_STRING TRANSLATION PASS\nRUNTIME LIVE SET_STRING TRANSLATION PASS\nRUNTIME RESTORE ORIGINAL PASS\nRUNTIME KEEP EXTERNAL UPDATE PASS\nRUNTIME RESTORE CLEANUP PASS\nRUNTIME RESTART PASS\nRUNTIME ALL PASS\n",
-  "wrapper_sha256": "807905a91488264e91328a04752ab58945a052d37885abfed10b79bed279570d",
+  "wrapper_sha256": "75c0a0017e39ef59c0937dc19915fa573a5cfcd264a216cd4e4817b3bab1d924",
   "native_restore_failure_status_checked": true,
   "native_fontinfo_small_buffer_oom_checked": true,
   "native_fontinfo_source_change_checked": true,
@@ -30,7 +30,8 @@
     "marker_present": false,
     "qemu_kept_running": true,
     "native_home_restored": true,
-    "native_ram_tls_help_and_footer_restored": true
+    "native_ram_tls_help_and_footer_restored": true,
+    "own_qemu_process_closed": true
   },
   "qemu_restore_failure_injection": {
     "temporary_wrapper_only": true,
@@ -40,7 +41,36 @@
     "final_status": "EFI_DEVICE_ERROR (0x8000000000000007)",
     "qemu_kept_running": true,
     "successful_preview_shutdown_suppressed": true,
-    "temporary_wrapper_sha256": "ba05e83bdb7c96413bdd6e82667f94143c0b8108ca99108d72709e6e5ee7b988",
-    "debug_log_sha256": "2b8569442605b27a86f6ffd10cec9670dc868ca0369ce057c900080ad31ef968"
+    "temporary_wrapper_sha256": "d29f69c0d4c7d680edaf22fd7a75629ae8711be4854aaad44b87061ac1406ad8",
+    "debug_log_sha256": "590e1734ea8e065d1099bca1d59cdb7f96d45a8f19fd78d8ae59fcf5b5c1ba9d",
+    "own_qemu_process_closed": true
+  },
+  "compile_warning_clean": true,
+  "test_revision": "r6",
+  "runtime_probe_efi_sha256": "6efae051119de8710ea0fd24b1c52a95e45f8e2902d072be72003c8a96a2afb1",
+  "runtime_probe_debug_log_sha256": "d13aac8cfa1601a48193fef5822c9096dd793377522acd120d3b3a97bda60595",
+  "wrapper_warning_clean_byte_identical": true,
+  "native_restore_read_failure_status_checked": true,
+  "native_restore_first_error_and_continue_checked": true,
+  "native_restore_missing_language_and_long_external_update_checked": true,
+  "qemu_restore_read_failure_injection": {
+    "temporary_wrapper_only": true,
+    "marker_present": true,
+    "core_returned_success": true,
+    "failed_restore_reads": 223,
+    "final_status": "EFI_OUT_OF_RESOURCES (0x8000000000000009)",
+    "qemu_kept_running": true,
+    "successful_preview_shutdown_suppressed": true,
+    "temporary_wrapper_sha256": "8bfc4d61ec40931315498df719df538f4040f2cb83b91f5f05d9f1b4eb39e111",
+    "debug_log_sha256": "b8346e486476899d6c350e939a4fd33bce1ae936cc9eb5fab2b17749078effb2",
+    "own_qemu_process_closed": true
+  },
+  "usb_test_archive": {
+    "path": "dist/UniversalAMDFormBrowser_zh-CN-20261129-usb-test-r6.zip",
+    "sha256": "e6de4491adf1f40eeabb864c0ca19c680e33b98b6048ac7f0efba13b9505cd3f",
+    "bytes": 332258,
+    "unique_entries": 15,
+    "manifest_matches": 14,
+    "wrapper_matches_tested_formal": true
   }
 }

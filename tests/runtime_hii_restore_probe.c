@@ -4,10 +4,11 @@
 #include <string.h>
 #include "runtime_hii.h"
 
-static CHAR16 current[2][2][256];
+static CHAR16 current[2][2][1024];
 static const CHAR16 *original[] = {L"RAM Disk Configuration", L"Press <Enter> to add/remove RAM disks."};
 static UINTN allocations, frees, writes;
 static BOOLEAN failBackup, failWrite, removed;
+static EFI_STATUS readStatus[2][2];
 
 static UINTN TextBytes(const CHAR16 *text)
 {
@@ -54,6 +55,7 @@ static EFI_STATUS EFIAPI GetString(const void *self, const CHAR8 *language, EFI_
     (void)self; (void)handle; (void)font;
     if (removed || id < 2 || id > 3) return EFI_NOT_FOUND;
     UINTN lang = strcmp((const char *)language, "en-US") != 0;
+    if (EFI_ERROR(readStatus[lang][id - 2])) return readStatus[lang][id - 2];
     UINTN bytes = TextBytes(current[lang][id - 2]);
     if (*size < bytes) { *size = bytes; return EFI_BUFFER_TOO_SMALL; }
     memcpy(buffer, current[lang][id - 2], bytes);
@@ -78,6 +80,7 @@ static void Reset(void)
 {
     assert(allocations == frees && !gRuntimeChanges && !gRuntimeRestoreText);
     failBackup = failWrite = removed = FALSE;
+    memset(readStatus, 0, sizeof(readStatus));
     writes = 0;
     for (UINTN lang = 0; lang < 2; lang++)
         for (UINTN id = 0; id < 2; id++) memcpy(current[lang][id], original[id], TextBytes(original[id]));
@@ -135,6 +138,38 @@ int main(void)
         for (UINTN id = 0; id < 2; id++) assert(!RuntimeTextEqual(current[lang][id], original[id]));
     failWrite = FALSE;
     assert(RuntimeHiiStop() == EFI_SUCCESS && writes == 8 && allocations == frees);
+    const EFI_STATUS readFailures[] = {EFI_OUT_OF_RESOURCES, EFI_DEVICE_ERROR, EFI_INVALID_PARAMETER};
+    for (UINTN index = 0; index < sizeof(readFailures) / sizeof(*readFailures); index++) {
+        Reset();
+        RuntimeTranslateHandle((EFI_HANDLE)1);
+        assert(writes == 4 && BackupCount() == 4);
+        failures = gRuntimeFailures;
+        // Backups are restored in reverse order: fr-FR/id3, fr-FR/id2, then en-US.
+        readStatus[1][1] = readFailures[index];
+        readStatus[1][0] = index ? EFI_OUT_OF_RESOURCES : EFI_DEVICE_ERROR;
+        assert(RuntimeHiiStop() == readFailures[index]);
+        assert(writes == 6 && gRuntimeFailures == failures + 2 && BackupCount() == 0);
+        for (UINTN id = 0; id < 2; id++) {
+            assert(RuntimeTextEqual(current[0][id], original[id]));
+            assert(!RuntimeTextEqual(current[1][id], original[id]));
+        }
+        assert(allocations == frees && !gRuntimeRestoreText);
+        assert(RuntimeHiiStop() == EFI_SUCCESS && writes == 6 && gRuntimeFailures == failures + 2);
+    }
+    Reset();
+    RuntimeTranslateHandle((EFI_HANDLE)1);
+    assert(writes == 4 && BackupCount() == 4);
+    failures = gRuntimeFailures;
+    readStatus[1][1] = EFI_INVALID_LANGUAGE;
+    for (UINTN unit = 0; unit < 600; unit++) current[0][0][unit] = 'X';
+    current[0][0][600] = 0;
+    assert(TextBytes(current[0][0]) > gRuntimeRestoreBytes);
+    assert(RuntimeHiiStop() == EFI_SUCCESS && writes == 6 && gRuntimeFailures == failures);
+    assert(!RuntimeTextEqual(current[1][1], original[1]));
+    assert(RuntimeTextEqual(current[1][0], original[0]) && RuntimeTextEqual(current[0][1], original[1]));
+    for (UINTN unit = 0; unit < 600; unit++) assert(current[0][0][unit] == 'X');
+    assert(current[0][0][600] == 0 && allocations == frees && !gRuntimeChanges && !gRuntimeRestoreText);
+    assert(RuntimeHiiStop() == EFI_SUCCESS && writes == 6 && gRuntimeFailures == failures);
     Reset();
     RuntimeTranslateHandle((EFI_HANDLE)1);
     removed = TRUE;

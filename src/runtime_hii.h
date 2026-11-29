@@ -299,14 +299,16 @@ static EFI_STATUS RuntimeHiiStop(void)
         UINTN size = gRuntimeRestoreBytes;
         EFI_STATUS status = RuntimeRawGetString(gRuntimeString, change->Language, change->Handle,
                                                 change->Entry->Id, gRuntimeRestoreText, &size, 0);
-        // Keep third-party updates and ignore packages removed during the session.
-        if (!EFI_ERROR(status) && RuntimeTextEqual(gRuntimeRestoreText, change->Entry->Translation)) {
+        // Keep third-party updates and ignore strings or languages removed during the session.
+        if (status == EFI_NOT_FOUND || status == EFI_INVALID_LANGUAGE || status == EFI_BUFFER_TOO_SMALL)
+            status = EFI_SUCCESS;
+        else if (!EFI_ERROR(status) && RuntimeTextEqual(gRuntimeRestoreText, change->Entry->Translation)) {
             status = gRuntimeString->SetString(gRuntimeString, change->Handle, change->Entry->Id,
                                                change->Language, change->Entry->Source, 0);
-            if (EFI_ERROR(status)) {
-                gRuntimeFailures++;
-                if (!EFI_ERROR(result)) result = status;
-            }
+        }
+        if (EFI_ERROR(status)) {
+            gRuntimeFailures++;
+            if (!EFI_ERROR(result)) result = status;
         }
         gRuntimeBs->FreePool(change);
     }
