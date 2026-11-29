@@ -1,0 +1,188 @@
+#ifndef UMAF_RUNTIME_HII_H
+#define UMAF_RUNTIME_HII_H
+
+#include <efi.h>
+
+typedef EFI_STATUS (EFIAPI *RT_PACKAGE_NOTIFY)(UINT8, const EFI_GUID *, const void *, EFI_HANDLE, UINTN);
+
+typedef struct {
+    void *NewPackageList;
+    void *RemovePackageList;
+    void *UpdatePackageList;
+    EFI_STATUS (EFIAPI *ListPackageLists)(const void *, UINT8, const EFI_GUID *, UINTN *, EFI_HANDLE *);
+    void *ExportPackageLists;
+    EFI_STATUS (EFIAPI *RegisterPackageNotify)(const void *, UINT8, const EFI_GUID *, RT_PACKAGE_NOTIFY, UINTN, EFI_HANDLE *);
+    EFI_STATUS (EFIAPI *UnregisterPackageNotify)(const void *, EFI_HANDLE);
+} RT_DATABASE;
+
+typedef struct {
+    void *NewString;
+    EFI_STATUS (EFIAPI *GetString)(const void *, const CHAR8 *, EFI_HANDLE, UINT16, CHAR16 *, UINTN *, void **);
+    EFI_STATUS (EFIAPI *SetString)(const void *, EFI_HANDLE, UINT16, const CHAR8 *, const CHAR16 *, const void *);
+    EFI_STATUS (EFIAPI *GetLanguages)(const void *, EFI_HANDLE, CHAR8 *, UINTN *);
+    void *GetSecondaryLanguages;
+} RT_STRING;
+
+typedef struct {
+    UINT16 Id;
+    const CHAR16 *Source;
+    const CHAR16 *Translation;
+} RT_TRANSLATION;
+
+#include "runtime_strings.h"
+
+typedef struct RT_PENDING {
+    EFI_HANDLE Handle;
+    struct RT_PENDING *Next;
+} RT_PENDING;
+
+static EFI_BOOT_SERVICES *gRuntimeBs;
+static RT_DATABASE *gRuntimeDb;
+static RT_STRING *gRuntimeString;
+static EFI_EVENT gRuntimeEvent;
+static EFI_HANDLE gRuntimeNotify[2];
+static RT_PENDING *gRuntimePending;
+static BOOLEAN gRuntimeBusy;
+static UINTN gRuntimeChanged;
+static UINTN gRuntimeFailures;
+
+static BOOLEAN RuntimeTextEqual(const CHAR16 *a, const CHAR16 *b)
+{
+    while (*a && *a == *b) { a++; b++; }
+    return *a == *b;
+}
+
+static void RuntimeTranslateHandle(EFI_HANDLE handle)
+{
+    UINTN languageSize = 0;
+    EFI_STATUS status = gRuntimeString->GetLanguages(gRuntimeString, handle, 0, &languageSize);
+    if (status != EFI_BUFFER_TOO_SMALL || languageSize == 0) return;
+    CHAR8 *languages = 0;
+    CHAR16 *source = 0;
+    status = gRuntimeBs->AllocatePool(EfiBootServicesData, languageSize + 1, (void **)&languages);
+    if (EFI_ERROR(status)) { gRuntimeFailures++; return; }
+    languages[languageSize] = 0;
+    status = gRuntimeString->GetLanguages(gRuntimeString, handle, languages, &languageSize);
+    if (EFI_ERROR(status)) { gRuntimeBs->FreePool(languages); return; }
+    status = gRuntimeBs->AllocatePool(EfiBootServicesData, RUNTIME_SOURCE_BYTES, (void **)&source);
+    if (EFI_ERROR(status)) {
+        gRuntimeBs->FreePool(languages);
+        gRuntimeFailures++;
+        return;
+    }
+    CHAR8 *language = languages;
+    while (*language) {
+        CHAR8 *end = language;
+        while (*end && *end != ';') end++;
+        CHAR8 separator = *end;
+        *end = 0;
+        for (UINTN id = 1; id <= RUNTIME_MAX_STRING_ID; id++) {
+            UINTN first = gRuntimeOffsets[id], last = gRuntimeOffsets[id + 1];
+            if (first == last) continue;
+            UINTN sourceSize = RUNTIME_SOURCE_BYTES;
+            status = gRuntimeString->GetString(gRuntimeString, language, handle, (UINT16)id, source, &sourceSize, 0);
+            if (EFI_ERROR(status)) continue;
+            for (UINTN index = first; index < last; index++) {
+                const RT_TRANSLATION *entry = &gRuntimeTranslations[index];
+                if (!RuntimeTextEqual(source, entry->Source)) continue;
+                status = gRuntimeString->SetString(gRuntimeString, handle, (UINT16)id, language, entry->Translation, 0);
+                if (EFI_ERROR(status)) gRuntimeFailures++;
+                else gRuntimeChanged++;
+                break;
+            }
+        }
+        if (!separator) break;
+        language = end + 1;
+    }
+    gRuntimeBs->FreePool(source);
+    gRuntimeBs->FreePool(languages);
+}
+
+static void EFIAPI RuntimeProcessPending(EFI_EVENT event, void *context)
+{
+    (void)event;
+    (void)context;
+    if (gRuntimeBusy) return;
+    gRuntimeBusy = TRUE;
+    while (gRuntimePending) {
+        RT_PENDING *pending = gRuntimePending;
+        gRuntimePending = pending->Next;
+        RuntimeTranslateHandle(pending->Handle);
+        gRuntimeBs->FreePool(pending);
+    }
+    gRuntimeBusy = FALSE;
+}
+
+static EFI_STATUS EFIAPI RuntimePackageAdded(UINT8 type, const EFI_GUID *guid, const void *package, EFI_HANDLE handle, UINTN notifyType)
+{
+    (void)type;
+    (void)guid;
+    (void)package;
+    (void)notifyType;
+    for (RT_PENDING *item = gRuntimePending; item; item = item->Next) {
+        if (item->Handle == handle) return EFI_SUCCESS;
+    }
+    RT_PENDING *pending = 0;
+    EFI_STATUS status = gRuntimeBs->AllocatePool(EfiBootServicesData, sizeof(*pending), (void **)&pending);
+    if (EFI_ERROR(status)) { gRuntimeFailures++; return EFI_SUCCESS; }
+    pending->Handle = handle;
+    pending->Next = gRuntimePending;
+    gRuntimePending = pending;
+    // Database notifications run under the HII lock; SetString must run after it is released.
+    gRuntimeBs->SignalEvent(gRuntimeEvent);
+    return EFI_SUCCESS;
+}
+
+static void RuntimeHiiStop(void)
+{
+    for (UINTN index = 0; index < 2; index++) {
+        if (gRuntimeNotify[index]) {
+            gRuntimeDb->UnregisterPackageNotify(gRuntimeDb, gRuntimeNotify[index]);
+            gRuntimeNotify[index] = 0;
+        }
+    }
+    if (gRuntimeEvent) {
+        gRuntimeBs->CloseEvent(gRuntimeEvent);
+        gRuntimeEvent = 0;
+    }
+    while (gRuntimePending) {
+        RT_PENDING *pending = gRuntimePending;
+        gRuntimePending = pending->Next;
+        gRuntimeBs->FreePool(pending);
+    }
+}
+
+static EFI_STATUS RuntimeHiiStart(EFI_BOOT_SERVICES *bs)
+{
+    EFI_GUID databaseGuid = {0xef9fc172,0xa1b2,0x4693,{0xb3,0x27,0x6d,0x32,0xfc,0x41,0x60,0x42}};
+    EFI_GUID stringGuid = {0x0fd96974,0x23aa,0x4cdc,{0xb9,0xcb,0x98,0xd1,0x77,0x50,0x32,0x2a}};
+    gRuntimeBs = bs;
+    EFI_STATUS status = bs->LocateProtocol(&databaseGuid, 0, (void **)&gRuntimeDb);
+    if (EFI_ERROR(status)) return status;
+    status = bs->LocateProtocol(&stringGuid, 0, (void **)&gRuntimeString);
+    if (EFI_ERROR(status)) return status;
+    status = bs->CreateEvent(EVT_NOTIFY_SIGNAL, TPL_CALLBACK, RuntimeProcessPending, 0, &gRuntimeEvent);
+    if (EFI_ERROR(status)) return status;
+    status = gRuntimeDb->RegisterPackageNotify(gRuntimeDb, 0x04, 0, RuntimePackageAdded, 0x01, &gRuntimeNotify[0]);
+    if (EFI_ERROR(status)) { RuntimeHiiStop(); return status; }
+    status = gRuntimeDb->RegisterPackageNotify(gRuntimeDb, 0x04, 0, RuntimePackageAdded, 0x08, &gRuntimeNotify[1]);
+    if (EFI_ERROR(status)) { RuntimeHiiStop(); return status; }
+    UINTN handleSize = 0;
+    EFI_HANDLE *handles = 0;
+    status = gRuntimeDb->ListPackageLists(gRuntimeDb, 0x04, 0, &handleSize, 0);
+    if (status == EFI_BUFFER_TOO_SMALL) {
+        status = bs->AllocatePool(EfiBootServicesData, handleSize, (void **)&handles);
+        if (!EFI_ERROR(status)) {
+            status = gRuntimeDb->ListPackageLists(gRuntimeDb, 0x04, 0, &handleSize, handles);
+            if (!EFI_ERROR(status)) {
+                for (UINTN index = 0; index < handleSize / sizeof(*handles); index++) RuntimeTranslateHandle(handles[index]);
+            }
+            bs->FreePool(handles);
+        }
+    }
+    if (status == EFI_NOT_FOUND) status = EFI_SUCCESS;
+    if (EFI_ERROR(status)) RuntimeHiiStop();
+    return status;
+}
+
+#endif

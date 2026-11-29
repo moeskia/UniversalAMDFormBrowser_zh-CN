@@ -1,13 +1,9 @@
-// 字体注入包装器 —— dist/zh-CN/EFI/Boot/Bootx64.efi 的源码。
-//
-// QEMU/OVMF 自带的 HII 字体没有 CJK 字形，中文会折叠成 '!'。本程序在启动前：
-//   1. 用 HiiDatabase->ListPackageLists 枚举所有 simple font 包列表并移除；
-//   2. 用 NewPackageList 注册 ASCII 8x19 窄字形与中文 16x19 宽字形（由 mkfont.py 生成）；
-//   3. 从 FAT 根目录读取 BootCore.efi，LoadImage + StartImage 链式启动原启动器。
-// 不修改任何 UMAF 模块。
+// 注入点阵字体，并在 UMAF 运行期间补齐控制台宽度和动态 HII 汉化。
 #include <efi.h>
 #include <efiprot.h>
 #include <efifs.h>
+#include "runtime_hii.h"
+#include "runtime_console.h"
 
 typedef struct { EFI_GUID PackageListGuid; UINT32 PackageLength; } MY_LIST_HDR;
 typedef struct {
@@ -102,5 +98,19 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
     if (EFI_ERROR(file->Read(file, &size, buf))) return 1;
     EFI_HANDLE core = 0;
     if (EFI_ERROR(bs->LoadImage(FALSE, image, 0, buf, size, &core))) return 1;
-    return bs->StartImage(core, 0, 0);
+    s = RuntimeConsoleStart(bs, st->ConOut);
+    if (EFI_ERROR(s)) {
+        bs->UnloadImage(core);
+        return s;
+    }
+    s = RuntimeHiiStart(bs);
+    if (EFI_ERROR(s)) {
+        RuntimeConsoleStop();
+        bs->UnloadImage(core);
+        return s;
+    }
+    s = bs->StartImage(core, 0, 0);
+    RuntimeHiiStop();
+    RuntimeConsoleStop();
+    return s;
 }

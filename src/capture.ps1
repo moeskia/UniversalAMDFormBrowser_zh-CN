@@ -67,6 +67,32 @@ try {
         } finally { $client.Dispose() }
         Start-Sleep -Milliseconds 500
     }
+    $deviceShot = Join-Path $work 'device-manager.ppm'
+    $client = [Net.Sockets.TcpClient]::new('127.0.0.1', $port)
+    try {
+        $writer = [IO.StreamWriter]::new($client.GetStream())
+        $writer.AutoFlush = $true
+        $writer.WriteLine('sendkey ret')
+        Start-Sleep -Seconds 1
+        $languageShot = Join-Path $work 'language.ppm'
+        $writer.WriteLine("screendump $languageShot")
+        Start-Sleep -Milliseconds 500
+        $writer.WriteLine('sendkey esc')
+        Start-Sleep -Milliseconds 500
+        $writer.WriteLine('sendkey down')
+        Start-Sleep -Milliseconds 500
+        $writer.WriteLine('sendkey ret')
+        Start-Sleep -Seconds 3
+        $writer.WriteLine("screendump $deviceShot")
+        Start-Sleep -Milliseconds 500
+        $writer.WriteLine('sendkey down')
+        Start-Sleep -Milliseconds 300
+        $writer.WriteLine('sendkey down')
+        Start-Sleep -Milliseconds 500
+        $ramShot = Join-Path $work 'ram-disk.ppm'
+        $writer.WriteLine("screendump $ramShot")
+        Start-Sleep -Milliseconds 500
+    } finally { $client.Dispose() }
 } finally {
     if (-not $process.HasExited) { $process | Stop-Process -Force }
 }
@@ -81,7 +107,10 @@ image = Image.open(sys.argv[1])
 output = Path(sys.argv[2])
 image.save(output / 'umaf-main.png')
 image.crop((240, 225, 1040, 400)).resize((1600, 350), Image.Resampling.NEAREST).save(output / 'umaf-detail.png')
-'@ | python - $shot $preview
+Image.open(sys.argv[3]).save(output / 'umaf-device-manager.png')
+Image.open(sys.argv[4]).save(output / 'umaf-ram-disk.png')
+Image.open(sys.argv[5]).save(output / 'umaf-language.png')
+'@ | python - $shot $preview $deviceShot $ramShot $languageShot
 if ($LASTEXITCODE -ne 0) { throw '预览图转换失败' }
 "预览图：$preview\umaf-main.png"
 "原始抓帧与日志：$work"

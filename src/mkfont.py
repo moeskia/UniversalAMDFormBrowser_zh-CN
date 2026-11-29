@@ -1,7 +1,7 @@
 """从 GNU Unifont 原生点阵生成 HII 窄字形和宽字形包。
 
-ASCII 使用 8×16 点阵，非 ASCII 使用 16×16 点阵，均不缩放。
-字符集 = ASCII 0x20-0x7E + i18n/zh-CN.csv 中出现的全部非 ASCII 字符 + U+FFFD。
+按 Unifont 原生宽度保留 8×16 / 16×16 点阵，不缩放。
+字符集包含 ASCII、UEFI 必需图形字符、所给翻译表的译文和 U+FFFD。
 
 用法：python src/mkfont.py --table i18n/zh-CN.csv --out build/font_pkg.c
 """
@@ -9,19 +9,29 @@ import argparse
 import csv
 from pathlib import Path
 
-from unifont_bitmap import narrow_rows, wide_rows
+from unifont_bitmap import load_glyphs, narrow_rows, wide_rows
+
+
+# UEFI SimpleTextOut.h 中要求支持的框线、块图元、三角和箭头。
+UEFI_UI_GLYPHS = {
+    0x2500, 0x2502, 0x250C, 0x2510, 0x2514, 0x2518, 0x251C, 0x2524, 0x252C, 0x2534, 0x253C,
+    *range(0x2550, 0x256D), 0x2588, 0x2591, 0x25B2, 0x25BA, 0x25BC, 0x25C4,
+    0x2190, 0x2191, 0x2192, 0x2193,
+}
 
 
 def load_charset(tables: list[Path]) -> list[str]:
-    order: list[str] = []
+    codepoints = set(range(0x20, 0x7F)) | UEFI_UI_GLYPHS | {0xFFFD}
     for table in tables:
         with table.open(encoding="utf-8-sig", newline="") as handle:
-            for row in csv.reader(handle):
-                for cell in row:
-                    for ch in cell:
-                        if 0x7E < ord(ch) <= 0xFFFF and ch not in order:
-                            order.append(ch)
-    return [chr(c) for c in range(0x20, 0x7F)] + order + ["\ufffd"]
+            for row in csv.DictReader(handle):
+                for ch in row["translation"]:
+                    codepoint = ord(ch)
+                    if codepoint > 0x7F:
+                        if codepoint > 0xFFFF or 0xD800 <= codepoint <= 0xDFFF:
+                            raise ValueError(f"font package only supports BMP code points: U+{codepoint:04X}")
+                        codepoints.add(codepoint)
+    return [chr(codepoint) for codepoint in sorted(codepoints)]
 
 
 def main() -> int:
@@ -33,15 +43,16 @@ def main() -> int:
     chars = load_charset([Path(table) for table in args.table])
 
     # EFI_NARROW_GLYPH: UnicodeWeight(2) + Attributes(1) + GlyphCol1[19]，无 Pad
-    narrow_chars = [ch for ch in chars if ord(ch) <= 0x7E]
+    glyphs = load_glyphs()
+    narrow_chars = [ch for ch in chars if len(glyphs[ord(ch)]) == 16]
     # EFI HII Simple Fonts 查找按 UnicodeWeight 有序；保持中文字形表可二分查找。
-    wide_chars = sorted((ch for ch in chars if ord(ch) > 0x7E), key=ord)
+    wide_chars = [ch for ch in chars if len(glyphs[ord(ch)]) == 32]
     narrow = b"".join(ord(ch).to_bytes(2, "little") + b"\0" + narrow_rows(ord(ch)) for ch in narrow_chars)
 
     def wide_glyph(ch: str) -> bytes:
         left, right = wide_rows(ord(ch))
         # EFI_WIDE_GLYPH 的三字节 Pad 在位图末尾，不能放到 Attributes 后。
-        return ord(ch).to_bytes(2, "little") + b"\0" + left + right + b"\0" * 3
+        return ord(ch).to_bytes(2, "little") + b"\x02" + left + right + b"\0" * 3
 
     wide = b"".join(wide_glyph(ch) for ch in wide_chars)
     total = 8 + len(narrow) + len(wide)

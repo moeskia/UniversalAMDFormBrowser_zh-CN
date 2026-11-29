@@ -44,4 +44,10 @@ def narrow_rows(codepoint: int) -> bytes:
     bitmap = load_glyphs().get(codepoint)
     if bitmap is None or len(bitmap) != 16:
         raise ValueError(f"Unifont has no 8x16 glyph for U+{codepoint:04X}")
-    return b"\0" * TOP_PADDING + bitmap + b"\0" * (CELL_HEIGHT - TOP_PADDING - len(bitmap))
+    bottom_padding = CELL_HEIGHT - TOP_PADDING - len(bitmap)
+    if 0x2500 <= codepoint <= 0x259F:
+        # 图形字格需上下衔接；只延伸边缘，不缩放 16 行原始点阵。
+        if codepoint == 0x2591:
+            return bitmap[-TOP_PADDING:] + bitmap + bitmap[:bottom_padding]
+        return bitmap[:1] * TOP_PADDING + bitmap + bitmap[-1:] * bottom_padding
+    return b"\0" * TOP_PADDING + bitmap + b"\0" * bottom_padding

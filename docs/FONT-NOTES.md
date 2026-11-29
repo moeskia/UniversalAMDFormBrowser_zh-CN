@@ -1,91 +1,102 @@
-# QEMU 中文预览：字体与字符串排查结论
+# UEFI 中文字体、宽度与运行时汉化记录
 
-记录时间：2026-11-28。**当前状态：`dist/zh-CN` 在 QEMU/OVMF 真实画面中完整显示中文，
-无 `!`/`?` 占位符。** 字体来源为 GNU Unifont 18.0.01 的原生点阵字形。
+更新日期：2026-11-29。首轮 U 盘实机启动已获得反馈：普通中文可见，但框线/箭头缺字、语言显示不完整、帮助文字越界，且来自原机固件的动态菜单仍保留英文。本轮实现分别修正字体覆盖、控制台宽度、语言包选择和动态 HII 字符串来源。**本轮修复待实机复验，尚无实机刷写验证。**
 
-## 当前实现
+## 两条独立的字体路径
 
-1. **保留 HII 字符串 ID**：`SIBT_STRINGS_UCS2` 块逐项替换，未修改的块原样保留；
-   新增的表单引用 ID 使用 `SKIP2` 填充间隔。Setup 还会把连续无字体 UCS-2 单项块
-   合并为标准多字符串块，以便在固定包长内容纳新增字符串。
+| 路径 | 字形数量 | 用途 |
+| --- | --- | --- |
+| U 盘 UMAF 包装器 | 155 个窄字形、877 个宽字形 | 从全部翻译表生成，并补入 UEFI 必需图形字符；启动时注册到内存 HII 数据库 |
+| 指定 OEM BIOS 的原生字体补丁 | 原包 299 个窄字形、1244 个宽字形容量保持不变 | 现有流程用 16×19 宽记录覆盖全部 888 个所需非 ASCII 译文字符，替换原始固件中的字体包 |
 
-2. **使用正确宽度字形**：ASCII 使用 8×16 单色点阵，中文使用 16×16 单色点阵，并置入 8×19/16×19 UEFI 字格。
-   字符串包只在较短译文后补空格保持原有字符数；该填充不会压窄中文字形。
+全部 888 个非 ASCII 译文字符中，11 个符号的 Unifont 原始点阵为 8×16，因此在新的 U 盘字体里按窄字保存，剩余 877 个为 16×16 宽字。U 盘字体另外包含 ASCII、替代字符和图形字符。**888 是所需非 ASCII 字符数量，不是新 U 盘包的宽字形数量。** 本轮没有改变现有两份 OEM BIOS 镜像及其原生字体流程。
 
-QEMU/OVMF 首页截图已确认中文选项、说明和底部帮助栏均可见，字符为正常全角宽度，
-没有 `!` 占位或截断。固件原生字体包也以 16×19 宽字形保存全部 888 个所需非 ASCII 字符。
+## 点阵来源与字格
 
-## 已达成（QEMU 真实画面验证）
+- 源文件：`assets/unifont-18.0.01.hex.gz`，GNU Unifont 18.0.01 原生点阵。
+- 窄、宽分类：根据原始位图为 16/32 字节，分别保留 8×16 / 16×16；不把所有非 ASCII 字符强制当作双列。
+- 文字字格：放入 8×19 / 16×19 UEFI 字格，顶 1 行、底 2 行空白，不缩放、不抗锯齿。
+- 图形字格：补齐 UEFI `SimpleTextOut.h` 要求的 50 个框线、块图元、三角和箭头，保存为窄字。框线/块图元只延伸边缘至 19 行，避免逐行绘制时留下断线。
+- 许可及版权：见 `FONT-LICENSE-Unifont.txt`、`FONT-COPYRIGHT-Unifont.txt` 和根目录 `THIRD_PARTY_NOTICES.md`。构建会将两份字体文本放入本地启动包。
 
-`dist/zh-CN` 启动后的首页：
+旧 U 盘包仅从通用界面表提取字形，移除原字体包后未提供全部图形符号。实机上的方框问号因此不能只靠增加常用汉字解决。当前字符集改为全部 `i18n/*.csv` 的译文，加 ASCII、必需图形字符和 U+FFFD。
 
-```
-选择语言    ‹简体中文›    此选项用于更改当前系统的语言
-▶ 设备管理器
-▶ 启动管理器
-▶ 启动维护管理器
-继续
-重置
-```
+## 控制台宽度与语言选择
 
-无 `!`、无换行、无截断。验证方式：headless QEMU + monitor `screendump` 抓帧并目视检查；
-底部帮助包也由预览脚本替换。
+字体位图宽度与控制台列宽是两项不同的约束。字形可显示为 16 像素，并不保证使用 SimpleTextOut 的浏览器会自动为它预留两列；仅靠 `len(text)` 填充也不能解决中文越界。
 
-## 已验证的二进制格式
+`src/uefi_text.py` 提供：
 
-`EFI_HII_PACKAGE_HEADER` 是**单个 32 位字段**：`Length : 24`（低）| `Type : 8`（高）。
+- `console_text()`：按 Unicode W/F 宽字符和窄字符的 run 插入 `FFF1` / `FFF0`，退出宽 run 后复位窄状态；保留 CR/LF、Tab 和 ESC 等控制，不将其当作可见字形。已有宽度控制重新规范化，重复处理不叠加。
+- `display_cells()`：按显式 UEFI 宽度标记计数，初始窄状态，返回最长行宽。
+- `plain_cells()`：按 Unicode 原生宽度测量未编码文本。
 
-- 简单字体包头 = 8 字节（包头 4 + `NumberOfNarrowGlyphs` 2 + `NumberOfWideGlyphs` 2）。
-- `EFI_NARROW_GLYPH` = 22 字节（`UnicodeWeight(2) + Attributes(1) + GlyphCol1[19]`，**无 Pad**）；
-  `EFI_WIDE_GLYPH` = 44 字节：`UnicodeWeight(2) + Attributes(1) + GlyphCol1[19] + GlyphCol2[19] + Pad[3]`。
-  左右位图分别从偏移 3、22 开始，末尾偏移 41 的 3 字节填充必须为零。将填充放到位图前会造成残点、缺笔和垂直错位。
-- 字形每字节表示**一行**，`bit7` 为最左像素。
-- 包列表 END = `0xDF000004`。
-- 完整字体包：`Header(4) HdrSize(4) GlyphBlockOffset(4) Cell(10) FontStyle(4) FontName[]`，
-  字形块 `GIBT_SKIP2(0x21)+UINT16`、`GIBT_GLYPH(0x10)+Cell+位图`、`GIBT_END(0x00)`。
+当前译文中的可打印字符已在测试中逐项核对，Unicode W/F 分类与实际 Unifont 位图宽度一致。该编码同时用于静态包与运行时映射，避免文字结束后留下宽模式，使后续框线、箭头和 ASCII 被错误计为双列。
 
-按 12 字节包头或独立 END 字段实现会让固件在 `NewPackageList` 内死循环。
+旧 DisplayEngine 还会在调用控制台前剥离宽度控制，再使用本地 Attribute 宽标志；这条旧输出路径不保证将宽状态传播到实际图形控制台。`runtime_console.h` 在调用原始 `ConOut.OutputString` 前，依据已注册字体表重新插入 `FFF0` / `FFF1`，补足这条兼容路径。字形仍保留正确的 `EFI_GLYPH_WIDE = 0x02` 属性，不通过清除字形宽属性掩盖列宽传播问题。
 
-## 字形宽度
+语言 OneOf 高亮值还有独立的覆盖问题：旧 DisplayEngine 的打印函数返回码点数量，调用方据此清理高亮值后方空间，会提前覆盖双列中文。`patch_display_width.py` 在唯一已知原指令签名保护下局部等长修复 `PrintInternal`，使其保留并返回实际显示列宽；UMAF 与配套 OVMF 路径的 A/B 验证已通过，语言高亮值单独纳入像素检查。未知、重复或已修补签名会拒绝处理，不能直接用于其他版本。
 
-ASCII 使用 8×16 点阵并放入 8×19 窄字格；中文使用 16×16 点阵并放入 16×19 宽字格。
-中文保持完整的双单元显示宽度，不做横向或纵向缩放。
+最终 QEMU 抓帧中，`<简体中文>` 的 4 个汉字加两侧 ASCII 括号共占 10 列（80 像素），完整显示；RAM 磁盘说明在右栏折为两行，没有跨栏。以上是已列页面的回归结果，不表示未覆盖菜单已全部汉化。
 
-## 当前字体来源
+实机还可能按 `zh-chs` 请求语言包，而首页预览使用的回退路径不同。当前流程仅将 UiApp/DisplayEngine 的 `fr-FR` 语言槽复用为 `zh-chs`，保留 legacy `fr`，避免两个槽都改成 `zh-chs` 后出现重复语言和错误回退。当前分别重建 12/4 个字符串包，保留字符串 ID、包长度和原模块大小。此变更不表示增加了对其他 OEM 语言布局的通用适配。
 
-- 源字形：`assets/unifont-18.0.01.hex.gz`；ASCII 直接读取 8×16 位图，中文直接读取 16×16 位图。
-- 字形单元：顶部留 1 行空白、底部留 2 行空白；位图不缩放、不抗锯齿。
-- 字符集：预览字体由 `i18n/zh-CN.csv` 自动生成；BIOS 原生字体覆盖全部翻译表需要的 888 个非 ASCII 字符。
-- 字体许可与嵌入条款见 `docs/FONT-LICENSE-Unifont.txt`。
+后续下拉框反馈还发现：虽然包语言代码不同，中文化的 `en` 名称与 `zh-chs` 同时显示“简体中文”，且平台枚举残留法语项。中文发行版只提供中文界面，因此 `patch_ui_languages.py` 对已知 UiApp 的平台语言枚举读取调用作等长跳过，将内建列表改为单项 `zh-chs`；沿用原有分配和缓存路径，保留内部兼容语言包，不修改平台 NVRAM 变量。未知、重复、部分修补或已修补输入均拒绝处理。语言下拉框现在单独抓帧验证，不能仅凭内部包代码唯一就判定列表正确。
 
-## 交付实现：字体注入启动器
+## 静态 HII 字符串与运行时菜单
 
-`dist/zh-CN/EFI/Boot/Bootx64.efi` 是 `src/wrap.c` 编译出的包装器，不修改任何 UMAF 模块：
+静态构建按字符串 ID 替换已识别的 UCS-2 单项/多字符串块，保留未修改块和模块偏移。需要新增 ID 时使用标准 `SKIP2` 填充间隔；对应固件流程可合并连续 UCS-2 单项块，以容纳译文而不改变包长。
 
-1. `HiiDatabase->ListPackageLists(EFI_HII_PACKAGE_SIMPLE_FONTS)` 枚举现有 simple font 包列表；
-2. `RemovePackageList` 逐个移除（控制台在 DXE 阶段注册的 ASCII-only 字体包）；
-3. `NewPackageList` 注册 ASCII 8×19 窄字形与 CJK 16×19 宽字形；
-4. 从 **FAT 根目录** 读取 `BootCore.efi`，`LoadImage` + `StartImage` 链式启动原启动器。
+U 盘重建包还需支持固件运行时 `NewString/SetString`：在 `preserve_width=False` 分支，将剩余空间编码为零计数 SKIP 块放在物理 END 前，使 END 保持在包末尾。若只在 END 后填零，后续新字符串可能落入读取流程看不到的区域。这项 END 对齐不增减字符串 ID；默认 OEM BIOS 路径保留原布局，现有两份镜像的哈希未因本轮变化而改变。
 
-`BootCore.efi` 必须在 FAT 根目录（包装器按 `L"BootCore.efi"` 打开），
-放在 `EFI\Boot\` 下会加载失败并回退到 UEFI Shell。
+设备管理器里的许多条目与说明来自设备原有的固件 HII 包，不在 U 盘 UiApp/DisplayEngine 内。为此，`runtime_strings.py` 从翻译表生成当前 **4240 条“字符串 ID + 完整原文”精确映射**，`runtime_hii.h` 在启动器内更新内存 HII 字符串：
 
-日常重建走 `pwsh -File src/build.ps1`，它会完成 UMAF 字符串包、字体包、包装器、BIOS 镜像与两类成品的哈希清单。脚本使用 MinGW-w64 GCC 直接产出 PE32+ EFI，并自动将中间产物放到临时目录，避免中文工作路径的输出问题。GNU-EFI 头文件默认从 PATH 中 GCC 所在的 MSYS2 根目录推导；其他安装位置可用 `-EfiIncludePath` 指定包含 `efi.h` 的目录。
+1. 枚举并处理启动前已存在的字符串包；
+2. 监听字符串包的 NEW/ADD 通知，将句柄排队；
+3. 退出 HII 数据库通知锁后调用 `HiiString.GetString/SetString`，只替换 ID 和完整原文均匹配的文本；
+4. 当前跳过 2 个有多种译法的歧义键，未匹配原文保持不动。
 
-## 验证工具（`src/`）
+汉化层只更新 **RAM 中的 HII 字符串**，不刷写 BIOS，不写配置变量；重启后须再次经 U 盘启动器加载。UMAF 自身修改或保存选项仍可能改变设备配置，不能把内存汉化机制理解为整个程序都不会写设置。
 
-- `mkfont.py`：生成预览字体包，字符集从翻译表推导并区分窄/宽字形。
-- `wrap.c`：字体注入包装器（即交付的 `Bootx64.efi`）。
-- `capture.ps1`：把 `dist/zh-CN` 完整复制到临时 FAT、应用断言入口补丁，
-  headless 启动 QEMU 并密集 `screendump` 抓帧。
-- `verify_preview.py`：针对当前 1280×800 首页布局，将 7 处菜单/说明与源点阵逐像素比对，结果写入 `docs/validation/font-pixels.json`。
+## 已核对的二进制格式
 
-当前预览位于 `docs/previews/umaf-main.png` 和 `umaf-detail.png`。旧截图、字体候选图和识别实验均已随整理前完整快照归档。
+`EFI_HII_PACKAGE_HEADER` 是单个 32 位字段：低 24 位 `Length`、高 8 位 `Type`。
+
+- 简单字体包头为 8 字节：包头 4 字节，加窄/宽字形数量各 2 字节。
+- `EFI_NARROW_GLYPH` 为 22 字节：`UnicodeWeight(2) + Attributes(1) + GlyphCol1[19]`，无 Pad。
+- `EFI_WIDE_GLYPH` 为 44 字节：`UnicodeWeight(2) + Attributes(1) + GlyphCol1[19] + GlyphCol2[19] + Pad[3]`。左右位图从偏移 3、22 开始，末尾偏移 41 的 3 字节填充必须为零。新 U 盘宽记录使用 `EFI_GLYPH_WIDE = 0x02`。
+- 每个字节表示一行，`bit7` 为最左像素；字形记录按 UnicodeWeight 排序。
+- 包列表 END 为 `0xDF000004`。
+
+旧实现将 Pad 放到位图前，造成残点、缺笔和下移。这个记录布局错误已与本轮实机发现的“缺少框线字符”和“控制台未切换宽度”分别处理，不能混为同一个问题。
+
+## 字体和汉化启动器
+
+`dist/zh-CN/EFI/Boot/Bootx64.efi` 由 `src/wrap.c` 编译：
+
+1. 使用标准两阶段缓冲区字节长度查询，枚举并移除现有 simple-font 包列表；
+2. 注册新的窄/宽点阵字体，检查 `NewPackageList` 返回值；
+3. 从 FAT 根目录读取 `BootCore.efi`；
+4. 启用运行时 HII 汉化与控制台宽度兼容层，链式启动原版核心；核心返回时恢复原始控制台输出入口并清理通知与临时资源。
+
+`BootCore.efi` 必须在 FAT 根目录，与 UiApp 和其他驱动同级；不要放进 `EFI/Boot/`。字体和运行时映射均编译进包装器，不依赖实机上的 Python。
+
+日常重建使用 `pwsh -File src/build.ps1`。脚本用全部翻译表生成字体及运行时映射，对静态 DisplayEngine 应用受签名保护的列宽修复，完成静态模块、包装器、BIOS 镜像与两类成品哈希清单。U 盘清单包含 14 项交付文件，清单自身除外。GCC 中间产物放入临时目录；GNU-EFI 默认从 PATH 中 GCC 所在的 MSYS2 根目录推导，其他位置可用 `-EfiIncludePath` 指定。
+
+## 验证范围
+
+- Python 测试覆盖字体记录、图形字符衔接、全部译文字形覆盖、宽度/控制字符、HII 包重建与精确映射/歧义处理。
+- `tests/runtime_hii_probe.c` 使用 QEMU 的真实 HII 协议检查既有包 `EARLY`、新包 `NEW`、增加包 `ADD` 和未匹配 `UNKNOWN`，并检查重建包的 `NEW_STRING/SET_STRING`；本轮这些探针检查已通过，包含 END 对齐前后的正负对照。
+- `tests/runtime_console_probe.c` 检查宽度控制补回、宽/窄字格、重入、失败返回和临时内存释放等控制台兼容边界。
+- `capture.ps1` 抓取首页、语言列表、设备管理器和 RAM 磁盘条目说明，保存 `docs/previews/umaf-main.png`、`umaf-language.png`、`umaf-detail.png`、`umaf-device-manager.png` 和 `umaf-ram-disk.png`。抓图仅移动高亮、不保存设置。
+- 本轮已完成 QEMU/OVMF 首页、语言列表、设备页和 RAM 说明回归；`verify_preview.py` 对相应文字、箭头、边框四角及语言高亮值逐像素核对，报告写入 `docs/validation/font-pixels.json`。这是固定布局截图检查，不能代替实体机菜单验收。
+
+**协议探针与 QEMU 界面回归通过，不等于实机复验通过。** 设备管理器截图来自 QEMU，不含实体设备的 CBS/PBS 页面；本轮修复仍需用户在目标设备复测。首轮实机照片只用于定位问题，未作为公开验证截图纳入仓库。
 
 ## 已知限制
 
-- QEMU/OVMF 不含 AMD CBS/PBS 菜单，通用界面验证不能代替实机验收。
-- 预览脚本会临时把 `UiApp.efi` 偏移 `0x4EA` 的 `0x80` 改成 `0xC3`（跳过调试断言），
-  只作用于临时副本，不改磁盘上的文件。
-- `dist/zh-CN` 中 `UiApp.efi`/`DisplayEngine.efi` 的译文含尾随空格填充，属有意设计（保证列宽），
-  不要当作多余空格清理。
+- 不同 BIOS 的字符串 ID、原文和包注册方式可能不同。只有精确命中的文本会翻译，不保证任意主板/版本的完整中文。
+- QEMU 内安全启动等 OVMF 专用菜单也可能因没有精确映射而保留英文；本轮已列页面通过不能外推为所有未知页面通过。
+- QEMU/OVMF 没有目标机的实际 CBS/PBS 菜单；修复后仍须在目标机逐页检查字体、列宽、语言和动态菜单。
+- 预览仅在临时副本中跳过 UiApp 调试断言入口，调整 OVMF 帮助包并修复其 DisplayEngine 列宽指令；不改原始输入或磁盘上的 OVMF。
+- 某些固件静态流程仍有固定包长约束和有意保留的填充。不要批量清理 CSV 空白、字段内换行或格式占位符。

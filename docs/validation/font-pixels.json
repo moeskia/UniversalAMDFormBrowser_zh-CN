@@ -1,5 +1,6 @@
 [
   {
+    "page": "main",
     "label": "选择语言",
     "exact_pixel_match": [
       [
@@ -9,6 +10,17 @@
     ]
   },
   {
+    "page": "main",
+    "label": "<简体中文>",
+    "exact_pixel_match": [
+      [
+        528,
+        238
+      ]
+    ]
+  },
+  {
+    "page": "main",
     "label": "设备管理器",
     "exact_pixel_match": [
       [
@@ -18,6 +30,7 @@
     ]
   },
   {
+    "page": "main",
     "label": "启动管理器",
     "exact_pixel_match": [
       [
@@ -27,6 +40,7 @@
     ]
   },
   {
+    "page": "main",
     "label": "启动维护管理器",
     "exact_pixel_match": [
       [
@@ -36,6 +50,7 @@
     ]
   },
   {
+    "page": "main",
     "label": "继续",
     "exact_pixel_match": [
       [
@@ -45,6 +60,7 @@
     ]
   },
   {
+    "page": "main",
     "label": "重置",
     "exact_pixel_match": [
       [
@@ -54,11 +70,222 @@
     ]
   },
   {
+    "page": "main",
     "label": "此选项用于更改当前系统的语言",
     "exact_pixel_match": [
       [
         800,
         238
+      ]
+    ]
+  },
+  {
+    "page": "main",
+    "label": "►",
+    "exact_pixel_match": [
+      [
+        248,
+        276
+      ]
+    ]
+  },
+  {
+    "page": "language",
+    "label": "简体中文",
+    "exact_pixel_match": [
+      [
+        600,
+        390
+      ]
+    ]
+  },
+  {
+    "page": "language",
+    "label": "┌",
+    "exact_pixel_match": [
+      [
+        584,
+        371
+      ]
+    ]
+  },
+  {
+    "page": "language",
+    "label": "┐",
+    "exact_pixel_match": [
+      [
+        680,
+        371
+      ]
+    ]
+  },
+  {
+    "page": "language",
+    "label": "└",
+    "exact_pixel_match": [
+      [
+        584,
+        409
+      ]
+    ]
+  },
+  {
+    "page": "language",
+    "label": "┘",
+    "exact_pixel_match": [
+      [
+        680,
+        409
+      ]
+    ]
+  },
+  {
+    "page": "device-manager",
+    "label": "设备管理器",
+    "exact_pixel_match": [
+      [
+        592,
+        124
+      ]
+    ]
+  },
+  {
+    "page": "device-manager",
+    "label": "设备列表",
+    "exact_pixel_match": [
+      [
+        264,
+        181
+      ]
+    ]
+  },
+  {
+    "page": "device-manager",
+    "label": "RAM 磁盘配置",
+    "exact_pixel_match": [
+      [
+        264,
+        238
+      ]
+    ]
+  },
+  {
+    "page": "device-manager",
+    "label": "TLS 身份验证配置",
+    "exact_pixel_match": [
+      [
+        264,
+        257
+      ]
+    ]
+  },
+  {
+    "page": "device-manager",
+    "label": "按 ESC 退出。",
+    "exact_pixel_match": [
+      [
+        264,
+        352
+      ]
+    ]
+  },
+  {
+    "page": "device-manager",
+    "label": "►",
+    "exact_pixel_match": [
+      [
+        248,
+        200
+      ]
+    ]
+  },
+  {
+    "page": "device-manager",
+    "label": "┌",
+    "exact_pixel_match": [
+      [
+        240,
+        105
+      ]
+    ]
+  },
+  {
+    "page": "device-manager",
+    "label": "┐",
+    "exact_pixel_match": [
+      [
+        1032,
+        105
+      ]
+    ]
+  },
+  {
+    "page": "device-manager",
+    "label": "└",
+    "exact_pixel_match": [
+      [
+        240,
+        143
+      ]
+    ]
+  },
+  {
+    "page": "device-manager",
+    "label": "┘",
+    "exact_pixel_match": [
+      [
+        1032,
+        143
+      ]
+    ]
+  },
+  {
+    "page": "device-manager",
+    "label": "Esc=退出",
+    "exact_pixel_match": [
+      [
+        768,
+        637
+      ]
+    ]
+  },
+  {
+    "page": "ram-disk",
+    "label": "RAM 磁盘配置",
+    "exact_pixel_match": [
+      [
+        264,
+        238
+      ]
+    ]
+  },
+  {
+    "page": "ram-disk",
+    "label": "按 <Enter> 添加或移除 RAM",
+    "exact_pixel_match": [
+      [
+        800,
+        181
+      ]
+    ]
+  },
+  {
+    "page": "ram-disk",
+    "label": "磁盘。",
+    "exact_pixel_match": [
+      [
+        800,
+        200
+      ]
+    ]
+  },
+  {
+    "page": "ram-disk",
+    "label": "Esc=退出",
+    "exact_pixel_match": [
+      [
+        768,
+        637
       ]
     ]
   }

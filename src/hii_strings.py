@@ -278,7 +278,23 @@ def rebuild_package(data: bytes, package: dict, translations: dict[int, str], la
         raise ValueError(
             f"{language} package at 0x{package['offset']:x} needs {len(rebuilt):#x} bytes, "
             f"only {package['length']:#x} available")
-    return rebuilt + b"\0" * (package["length"] - len(rebuilt))
+    remaining = package["length"] - len(rebuilt)
+    if preserve_width:
+        return rebuilt + b"\0" * remaining
+
+    # HII NewString appends before the physical END, so padding must precede it.
+    if remaining == 1:
+        header.append(0)
+        header_size += 1
+        struct.pack_into("<I", header, 4, header_size)
+        struct.pack_into("<I", header, 8, header_size)
+        remaining = 0
+    padding = bytearray()
+    if remaining % 2:
+        padding.extend(b"\x21\0\0")
+        remaining -= 3
+    padding.extend(b"\x22\0" * (remaining // 2))
+    return bytes(header) + bytes(body[:-1]) + bytes(padding) + b"\0"
 
 
 def read_table(path: Path) -> dict[tuple[str, int], dict]:
@@ -309,6 +325,8 @@ def check_placeholders(source: str, translation: str) -> None:
 
 
 def build(modules: list[str], table_path: Path, out_dir: Path) -> None:
+    from uefi_text import console_text
+
     groups = read_table(table_path)
     out_dir.mkdir(parents=True, exist_ok=True)
     for module in modules:
@@ -328,14 +346,23 @@ def build(modules: list[str], table_path: Path, out_dir: Path) -> None:
             for string_id, translation in group["translations"].items():
                 if string_id in source_texts:
                     check_placeholders(source_texts[string_id], translation)
-            translations = dict(group["translations"])
+            translations = {key: console_text(value) for key, value in group["translations"].items()}
             if target_pkg["offset"] == source_pkg["offset"]:
-                rebuilt = rebuild_package(data, target_pkg, translations, source_pkg["language"])
+                rebuilt = rebuild_package(data, target_pkg, translations, source_pkg["language"],
+                                          preserve_width=False)
             else:
-                translations[1] = "简体中文"
-                rebuilt = rebuild_package(data, target_pkg, translations, "zh-CN")
+                translations[1] = console_text("简体中文")
+                rebuilt = rebuild_package(data, target_pkg, translations, "zh-CN",
+                                          preserve_width=False)
             output[target_pkg["offset"]:target_pkg["offset"] + target_pkg["length"]] = rebuilt
             changed.append(target_pkg["offset"])
+            next_package = next((p for p in packages if p["offset"] > source_pkg["offset"]), None)
+            if next_package is not None and next_package["language"] == "fr-FR":
+                localized = rebuild_package(data, next_package, translations, "zh-chs",
+                                            preserve_width=False)
+                start = next_package["offset"]
+                output[start:start + next_package["length"]] = localized
+                changed.append(start)
         target_path = out_dir / source_path.name
         target_path.write_bytes(output)
         print(f"{module} -> {target_path} ({len(changed)} string packages rewritten)")

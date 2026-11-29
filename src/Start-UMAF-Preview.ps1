@@ -26,6 +26,8 @@ try {
         'UiApp.efi',
         'patch_preview_ovmf.py',
         'hii_strings.py',
+        'uefi_text.py',
+        'patch_display_width.py',
         'SHA256SUMS.txt'
     )
     foreach ($item in $required) {

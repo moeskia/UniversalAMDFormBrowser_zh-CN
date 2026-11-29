@@ -11,9 +11,12 @@ import uefi_firmware.uefi as uefi
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hii_strings
+from uefi_text import console_text
+from patch_display_width import patch_display_width
 
 DISPLAY_ENGINE_GUID = "E660EA85-058E-4B55-A54B-F02F83A24707"
-TRANSLATIONS = {2: "<回车>=选择条目", 3: "<回车>=完成条目", 9: "=移动高亮"}
+TRANSLATIONS = {2: "<回车>=选择条目", 3: "<回车>=完成条目",
+                4: "Esc=退出条目", 5: "Esc=退出", 9: "=移动高亮"}
 
 
 def main() -> int:
@@ -44,8 +47,10 @@ def main() -> int:
                            for b in p["blocks"] if b["kind"] == "string")), None)
     if package is None:
         raise ValueError("OVMF DisplayEngine HII package not found")
-    body = bytearray(module.data)
-    rebuilt = hii_strings.rebuild_package(body, package, TRANSLATIONS, package["language"])
+    body = bytearray(patch_display_width(module.data))
+    rebuilt = hii_strings.rebuild_package(body, package,
+                                         {key: console_text(value) for key, value in TRANSLATIONS.items()},
+                                         package["language"], preserve_width=False, compact_ucs2=True)
     body[package["offset"]:package["offset"] + package["length"]] = rebuilt
     module.regen(module._data[:module.header_size] + bytes(body))
 

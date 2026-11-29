@@ -41,11 +41,20 @@ try {
             --table (Join-Path $root 'i18n\zh-CN.csv') --out $tmp UiApp.efi DisplayEngine.efi
         if ($LASTEXITCODE -ne 0) { throw 'UMAF 字符串包构建失败' }
     } finally { Pop-Location }
+    python (Join-Path $root 'src\patch_ui_languages.py') --input (Join-Path $tmp 'UiApp.efi') --output (Join-Path $tmp 'UiApp.efi')
+    if ($LASTEXITCODE -ne 0) { throw '中文语言列表修复失败' }
+    python (Join-Path $root 'src\patch_display_width.py') --input (Join-Path $tmp 'DisplayEngine.efi') --output (Join-Path $tmp 'DisplayEngine.efi')
+    if ($LASTEXITCODE -ne 0) { throw '显示引擎列宽修复失败' }
 
     # 2. 字体包 + 包装器（Bootx64：注入字体后链式启动 BootCore.efi）
-    python (Join-Path $root 'src\mkfont.py') --table (Join-Path $root 'i18n\zh-CN.csv') --out (Join-Path $tmp 'font_pkg.c')
+    $tables = @(Get-ChildItem -LiteralPath (Join-Path $root 'i18n') -Filter '*.csv' | Sort-Object Name | ForEach-Object { $_.FullName })
+    python (Join-Path $root 'src\mkfont.py') --table $tables --out (Join-Path $tmp 'font_pkg.c')
     if ($LASTEXITCODE -ne 0) { throw '字体包构建失败' }
+    python (Join-Path $root 'src\runtime_strings.py') --table $tables --out (Join-Path $tmp 'runtime_strings.h')
+    if ($LASTEXITCODE -ne 0) { throw '运行时汉化映射构建失败' }
     Copy-Item (Join-Path $root 'src\wrap.c') (Join-Path $tmp 'wrap.c') -Force
+    Copy-Item (Join-Path $root 'src\runtime_hii.h') $tmp -Force
+    Copy-Item (Join-Path $root 'src\runtime_console.h') $tmp -Force
     Push-Location $tmp
     try {
         # --no-insert-timestamp：去掉 PE 头时间戳，保证重复构建得到相同字节
@@ -63,6 +72,8 @@ try {
     Copy-Item (Join-Path $source 'EFI\Boot\Bootx64.efi') (Join-Path $dist 'BootCore.efi') -Force
     Copy-Item (Join-Path $root 'src\Start-UMAF-Preview.cmd'), (Join-Path $root 'src\Start-UMAF-Preview.ps1') $dist -Force
     Copy-Item (Join-Path $root 'src\patch_preview_ovmf.py'), (Join-Path $root 'src\hii_strings.py') $dist -Force
+    Copy-Item (Join-Path $root 'src\uefi_text.py') $dist -Force
+    Copy-Item (Join-Path $root 'src\patch_display_width.py') $dist -Force
     Copy-Item (Join-Path $root 'docs\FONT-LICENSE-Unifont.txt') $dist -Force
     Copy-Item (Join-Path $root 'docs\FONT-COPYRIGHT-Unifont.txt') $dist -Force
     Copy-Item (Join-Path $root 'docs\README-dist.md') (Join-Path $dist 'README.md') -Force
@@ -73,7 +84,7 @@ try {
 # 4. 哈希清单
 $order = @(
     'UiApp.efi', 'DisplayEngine.efi', 'SetupBrowser.efi', 'EFI/Boot/Bootx64.efi', 'BootCore.efi',
-    'Start-UMAF-Preview.cmd', 'Start-UMAF-Preview.ps1', 'patch_preview_ovmf.py', 'hii_strings.py',
+    'Start-UMAF-Preview.cmd', 'Start-UMAF-Preview.ps1', 'patch_preview_ovmf.py', 'hii_strings.py', 'uefi_text.py', 'patch_display_width.py',
     'README.md', 'FONT-LICENSE-Unifont.txt', 'FONT-COPYRIGHT-Unifont.txt'
 )
 $lines = foreach ($rel in $order) {
