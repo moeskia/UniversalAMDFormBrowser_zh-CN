@@ -12,7 +12,7 @@ Chinese localization and native bitmap font fixes for UMAF, with firmware patch 
 
 [查看字体局部放大图](docs/previews/umaf-detail.png) · [语言列表截图](docs/previews/umaf-language.png) · [设备管理器回归截图](docs/previews/umaf-device-manager.png) · [RAM 磁盘说明截图](docs/previews/umaf-ram-disk.png) · [退出前高亮截图](docs/previews/umaf-continue.png) · [字体实现说明](docs/FONT-NOTES.md) · [更新记录](CHANGELOG.md) · [第三方来源与许可](THIRD_PARTY_NOTICES.md)
 
-以上均为 QEMU/OVMF 回归截图，不是修复后的实机复验记录；QEMU 不包含实体设备的 AMD CBS/PBS 页面。
+以上均为通用 UMAF 的 QEMU/OVMF 回归截图，不是修复后的实机复验记录。另提供指定原 BIOS 的 CBS/PBS 表单只读回放入口，见下文；它使用模拟内存，不执行 OEM 驱动。
 
 ## 提供什么
 
@@ -62,7 +62,7 @@ Python 回归测试检查字形记录布局、UEFI 图形字符、全部译文�
 
 指定 M6501RMAS.313 原 BIOS 的 **28 个未改动 en-US 字符串包、4912 条原始字符串**也已在真实 QEMU HII 中完成回放：4074 项文本翻译和 2 项中文名称宽度编码符合独立 CSV 期望，其中包含此前因 CRLF/LF 差异漏译的 45 条 CBS/PBS 说明。全部 4912 项通过两步精确读取和退出后原文恢复。记录见 [runtime-hii-firmware.json](docs/validation/runtime-hii-firmware.json)；该测试只回放字符串包，不执行 OEM 驱动，也不代表实际 CBS/PBS 页面的显示验收。
 
-GitHub Actions 执行上述 Python 检查，并生成生产映射头、编译运行四个原生 C 探针；不执行私有输入的完整固件构建，也不启动或刷写设备。
+GitHub Actions 执行上述 Python 检查，并生成生产映射头、编译运行五个原生 C 探针；新增探针检查 OEM 表单的 ConfigAccess 拒写、Progress 所有权、部分注册回滚、清理重试及控制台模式边界。不执行私有输入的完整固件构建，也不启动或刷写设备。
 
 ## 本地完整构建
 
@@ -106,7 +106,7 @@ GNU-EFI 头文件默认从 PATH 中的 GCC 所在 MSYS2 安装根目录推导。
 pwsh -NoProfile -File src/build.ps1 -EfiIncludePath 'C:/msys64/usr/include/efi'
 ```
 
-脚本先验证所有输入的 SHA-256，再构建静态字符串包、修复已知 DisplayEngine 的列宽返回、生成全部翻译表所需字体、运行时 ID／完整原文双层映射和 EFI 包装器，最后生成 BIOS 镜像及两类产物的独立哈希清单。UMAF 启动包的清单覆盖 14 项交付文件，清单自身除外。GCC 的中间产物放在临时目录，避免中文工作路径下的输出问题。
+脚本先验证所有输入的 SHA-256，再构建静态字符串包、修复已知 DisplayEngine 的列宽返回、生成全部翻译表所需字体、运行时 ID／完整原文双层映射和 EFI 包装器，最后生成 BIOS 镜像及两类产物的独立哈希清单。UMAF 启动包的清单覆盖 17 项交付文件，清单自身除外。GCC 的中间产物放在临时目录，避免中文工作路径下的输出问题。
 
 输出位置：
 
@@ -117,6 +117,8 @@ dist/
 │  ├─ BootCore.efi          原版 UMAF 启动器
 │  ├─ UiApp.efi / DisplayEngine.efi / SetupBrowser.efi
 │  ├─ Start-UMAF-Preview.cmd / .ps1
+│  ├─ Start-OEM-Forms-Preview.cmd
+│  ├─ oem_forms.py / oem_forms_preview.c
 │  ├─ README.md
 │  └─ SHA256SUMS.txt
 └─ firmware/
@@ -141,6 +143,29 @@ dist/
 pwsh -NoProfile -File dist/zh-CN/Start-UMAF-Preview.ps1 -QemuPath 'C:/tools/qemu/qemu-system-x86_64.exe' -OvmfDirectory 'C:/tools/ovmf'
 ```
 
+### 原 BIOS CBS/PBS 表单只读预览
+
+双击 `dist/zh-CN/Start-OEM-Forms-Preview.cmd`。在仓库内默认读取 `inputs/bios/M6501RMAS.313`；独立启动包没有该输入时，会打开文件选择框。也可明确指定：
+
+```powershell
+./dist/zh-CN/Start-OEM-Forms-Preview.cmd -BiosPath 'D:/BIOS/M6501RMAS.313'
+pwsh -NoProfile -File src/Start-UMAF-Preview.ps1 -OemForms -BiosPath 'D:/BIOS/M6501RMAS.313'
+```
+
+此模式还需要 x86_64 MinGW-w64 GCC 与 GNU-EFI 头文件；可传入与构建脚本相同的 `-EfiIncludePath`。`-QemuPath`、`-OvmfDirectory` 同样可用。从 `src/` 运行会使用已构建的 `dist/zh-CN`；普通 `Start-UMAF-Preview.cmd` 仍打开 UMAF 首页。
+
+脚本校验交付清单与完整 BIOS SHA-256，只接受输入清单指定的原版 M6501RMAS.313。从固定固件卷提取未改动的 CBS/PBS Forms 和 en-US Strings，在新建临时目录生成私有数据头、JSON 报告并编译只读 EFI，仅替换临时 FAT 的 `BootCore.efi`。正式启动器继续提供字体与动态汉化，原始 BIOS、交付 EFI 和安装的 OVMF 不被覆盖。
+
+注册的原表单为 CBS 84 页、PBS 24 页。**值由 IFR 默认值、合法选项或数值下限生成，全部是模拟内存值，不是实机读数或可靠的出厂默认值。** QEMU 窗口标题与启动提示明确标注 READ ONLY / SIMULATED VALUES。`RouteConfig` 拒绝写入，OEM 回调不执行；浏览器中临时改变控件值也不代表硬件设置生效。Esc 返回上级；退出 CBS 根页后进入 PBS，退出 PBS 根页后正常清理并关闭 QEMU。
+
+每次运行打印独立的 `%TEMP%/UMAF_Preview_<随机ID>` 诊断目录，保存 `session.json`（PID、仅回环 QMP 端口、模式与参数）、`debug.log`、串口及 QEMU 日志；OEM 模式另有 `oem_forms_data.json`、编译日志和生成文件。脚本不自动删除旧会话。关闭对应 QEMU 后可手动删除该目录；它包含私有固件表单数据，不应提交或上传。
+
+这是原始 IFR 只读回放，**不等于完整 ASUS BIOS 在 QEMU 启动成功**，不能验证内存训练、OEM 回调、参数保存或真实硬件行为。注册全部表单不代表每页均已视觉验收。
+
+已通过 Windows PowerShell 5.1 的 CMD 入口、PowerShell 7 的源码入口以及普通预览退出回归，包含带空格的输入／临时路径；原 BIOS、正式 EFI、原版 OVMF 哈希均保持。43 项 Python 测试和新增原生探针通过。实际抓帧：[CBS 首页](docs/previews/oem-cbs-readonly.png)、[CPU 子页](docs/previews/oem-cbs-cpu-readonly.png)、[C-state 帮助](docs/previews/oem-cbs-help-readonly.png)、[PBS 首页](docs/previews/oem-pbs-readonly.png)；它们均使用模拟值，验证边界和哈希见 [oem-forms-preview.json](docs/validation/oem-forms-preview.json)。
+
+### 通用界面抓图
+
 重新抓取首页、语言列表、设备管理器及 RAM 磁盘说明截图，并验证文字和图形像素：
 
 ```powershell
@@ -160,7 +185,7 @@ python src/verify_preview.py
 
 ## 使用范围与限制
 
-- 仓库截图来自通用 UMAF + QEMU/OVMF，未包含 OEM BIOS 的实际 CBS/PBS 页面。已有首轮实机启动反馈，但本轮修复尚未完成实机复验，不能据此宣称所有实体机菜单已完成显示验收。
+- 通用预览截图来自 UMAF + QEMU/OVMF；OEM 表单预览单独提取原 BIOS 的 CBS/PBS IFR 并使用模拟值，未启动完整 OEM 固件。已有首轮实机启动反馈，但本轮修复尚未完成实机复验，不能据此宣称所有实体机菜单已完成显示验收。
 - 本轮通过的 QEMU 界面回归限于已列出的首页、语言列表、设备管理器和 RAM 说明。安全启动等 OVMF 专用菜单仍可能因未命中精确映射而保留英文；未知 OEM 文本同样不会被自动猜测翻译。
 - 动态读取层覆盖经过 `HiiString.GetString` 的菜单与说明。绕过 HII 直接输出的 PE 文本不在此机制内；技术缩写 `AMD CBS`、`AMD PBS` 按现有译表保留。
 - HII 读取入口仅在当前 UMAF 会话内有效，不支持其他组件将本入口保存为长期回调或同时串联另一套 `GetString` 拦截器。

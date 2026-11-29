@@ -76,6 +76,7 @@ try {
     Copy-Item (Join-Path $root 'src\patch_preview_ovmf.py'), (Join-Path $root 'src\hii_strings.py') $dist -Force
     Copy-Item (Join-Path $root 'src\uefi_text.py') $dist -Force
     Copy-Item (Join-Path $root 'src\patch_display_width.py') $dist -Force
+    Copy-Item (Join-Path $root 'src\Start-OEM-Forms-Preview.cmd'), (Join-Path $root 'src\oem_forms.py'), (Join-Path $root 'src\oem_forms_preview.c') $dist -Force
     Copy-Item (Join-Path $root 'docs\FONT-LICENSE-Unifont.txt') $dist -Force
     Copy-Item (Join-Path $root 'docs\FONT-COPYRIGHT-Unifont.txt') $dist -Force
     Copy-Item (Join-Path $root 'docs\README-dist.md') (Join-Path $dist 'README.md') -Force
@@ -87,6 +88,7 @@ try {
 $order = @(
     'UiApp.efi', 'DisplayEngine.efi', 'SetupBrowser.efi', 'EFI/Boot/Bootx64.efi', 'BootCore.efi',
     'Start-UMAF-Preview.cmd', 'Start-UMAF-Preview.ps1', 'patch_preview_ovmf.py', 'hii_strings.py', 'uefi_text.py', 'patch_display_width.py',
+    'Start-OEM-Forms-Preview.cmd', 'oem_forms.py', 'oem_forms_preview.c',
     'README.md', 'FONT-LICENSE-Unifont.txt', 'FONT-COPYRIGHT-Unifont.txt'
 )
 $lines = foreach ($rel in $order) {

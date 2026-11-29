@@ -37,9 +37,27 @@ U盘根目录/
 pwsh -File Start-UMAF-Preview.ps1 -QemuPath 'C:/tools/qemu/qemu-system-x86_64.exe' -OvmfDirectory 'C:/tools/ovmf'
 ```
 
-脚本先按 `SHA256SUMS.txt` 校验包内 14 项交付文件，再建立临时 FAT 和 OVMF 副本。UiApp 调试断言、OVMF 帮助包及 DisplayEngine 列宽指令的预览补丁只作用于临时副本，不改磁盘上的 OVMF。QEMU 不包含实体机的 AMD CBS/PBS 菜单。
+脚本先按 `SHA256SUMS.txt` 校验包内 17 项交付文件，再建立临时 FAT 和 OVMF 副本。UiApp 调试断言、OVMF 帮助包及 DisplayEngine 列宽指令的预览补丁只作用于临时副本，不改磁盘上的 OVMF。此入口显示通用界面；CBS/PBS 原表单请使用下面的只读预览入口。
 
 “继续”表示退出 UMAF 并交回固件，正式 U 盘仍由固件继续引导。预览没有系统盘，所以正常选择“继续”会先清理会话并关闭 QEMU，避免落入 OVMF 自带的另一套界面。脚本仅在临时 FAT 创建 `UMAF_PREVIEW` 标记，正式目录和测试 ZIP 不含该标记；启动失败不会立即关窗。
+
+## 原 BIOS CBS/PBS 表单只读预览
+
+双击 `Start-OEM-Forms-Preview.cmd`，或运行：
+
+```powershell
+./Start-OEM-Forms-Preview.cmd -BiosPath 'D:/BIOS/M6501RMAS.313'
+```
+
+工程内默认读取 `inputs/bios/M6501RMAS.313`；独立包找不到该文件时弹出选择框。仅接受输入清单指定 SHA-256 的原版 BIOS。除普通预览依赖外，还需 PATH 中的 x86_64 MinGW-w64 GCC 和 GNU-EFI 头文件；非标准位置可给 `.cmd` 传入 `-EfiIncludePath`、`-QemuPath`、`-OvmfDirectory`。
+
+此模式在临时目录提取未改动的 CBS/PBS Forms 和 en-US Strings，编译只读 EFI，仅替换临时 FAT 核心。CBS 84 页、PBS 24 页注册给 FormBrowser2；QEMU 窗口标题与启动提示标明只读／模拟值。**值来自 IFR 默认值、合法选项和数值下限生成的内存种子，不是实机读数或可靠的出厂默认值。** 配置提交被拒绝，不执行 OEM 驱动和硬件回调。Esc 返回上级；退出 CBS 根页后进入 PBS，再退出 PBS 根页即清理并关闭 QEMU。
+
+原 BIOS、正式 EFI 和安装的 OVMF 保持不变；这不代表完整 OEM BIOS 已在 QEMU 启动，不能测试参数保存、内存训练或硬件行为。注册全部页也不代表逐页验收完成。
+
+每次运行输出 `%TEMP%/UMAF_Preview_<随机ID>`。`session.json` 记录 PID、仅回环 QMP 端口和启动参数，`debug.log` 与 QEMU／串口日志用于排查；OEM 模式另有提取 JSON、编译日志和私有生成文件。关闭对应 QEMU 后可手动删除；脚本保留旧会话。请勿上传其中的固件数据。
+
+已验证 CMD／Windows PowerShell 5.1、源码入口／PowerShell 7、带空格路径、CBS→PBS→正常退出和普通“继续”退出。视觉检查覆盖 CBS 首页、CPU 子页、C-state 帮助和 PBS 首页，未声称全部 108 页均已逐页验收。
 
 ## 包内文件
 
@@ -49,12 +67,14 @@ pwsh -File Start-UMAF-Preview.ps1 -QemuPath 'C:/tools/qemu/qemu-system-x86_64.ex
 | `SetupBrowser.efi` | 原版浏览器驱动 |
 | `EFI/Boot/Bootx64.efi` | 点阵字体及运行时内存汉化启动器 |
 | `BootCore.efi` | 原版 UMAF 启动核心，必须保存在 FAT 根目录 |
-| `Start-UMAF-Preview.cmd`、`.ps1` | Windows 下的 QEMU 预览入口 |
+| `Start-UMAF-Preview.cmd`、`.ps1` | Windows 下的普通 QEMU 预览入口及共享脚本 |
+| `Start-OEM-Forms-Preview.cmd` | 原 BIOS CBS/PBS 表单只读预览入口 |
+| `oem_forms.py`、`oem_forms_preview.c` | 哈希保护的原表单提取与模拟内存只读预览源码 |
 | `patch_preview_ovmf.py`、`hii_strings.py`、`uefi_text.py` | 临时 OVMF 帮助包汉化所需源码 |
 | `patch_display_width.py` | 已知 DisplayEngine 列宽返回的受签名保护局部修复 |
 | `FONT-LICENSE-Unifont.txt` | 字体授权文本 |
 | `FONT-COPYRIGHT-Unifont.txt` | 字体版权与来源 |
-| `SHA256SUMS.txt` | 本包 14 项交付文件的 SHA-256 清单，清单自身除外 |
+| `SHA256SUMS.txt` | 本包 17 项交付文件的 SHA-256 清单，清单自身除外 |
 
 ## 本轮修复
 

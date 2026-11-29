@@ -1,5 +1,5 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File "%~dp0Start-UMAF-Preview.ps1"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File "%~dp0Start-UMAF-Preview.ps1" %*
 if errorlevel 1 pause

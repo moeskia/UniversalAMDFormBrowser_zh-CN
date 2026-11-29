@@ -89,7 +89,7 @@ U 盘重建包还需支持固件运行时 `NewString/SetString`：在 `preserve_
 
 `BootCore.efi` 必须在 FAT 根目录，与 UiApp 和其他驱动同级；不要放进 `EFI/Boot/`。字体和运行时映射均编译进包装器，不依赖实机上的 Python。
 
-日常重建使用 `pwsh -File src/build.ps1`。脚本用全部翻译表生成字体及运行时映射，对静态 DisplayEngine 应用受签名保护的列宽修复，完成静态模块、包装器、BIOS 镜像与两类成品哈希清单。U 盘清单包含 14 项交付文件，清单自身除外。GCC 中间产物放入临时目录；GNU-EFI 默认从 PATH 中 GCC 所在的 MSYS2 根目录推导，其他位置可用 `-EfiIncludePath` 指定。
+日常重建使用 `pwsh -File src/build.ps1`。脚本用全部翻译表生成字体及运行时映射，对静态 DisplayEngine 应用受签名保护的列宽修复，完成静态模块、包装器、BIOS 镜像与两类成品哈希清单。U 盘清单包含 17 项交付文件，清单自身除外。GCC 中间产物放入临时目录；GNU-EFI 默认从 PATH 中 GCC 所在的 MSYS2 根目录推导，其他位置可用 `-EfiIncludePath` 指定。
 
 ## 验证范围
 
@@ -110,6 +110,6 @@ U 盘重建包还需支持固件运行时 `NewString/SetString`：在 `preserve_
 - 读取层只处理经过 `HiiString.GetString` 的文本；直接 `OutputString` 的 PE 文本不会因此自动翻译。`AMD CBS`、`AMD PBS` 等缩写按译表原样保留。
 - 本会话的读取入口随启动器退出而失效；不支持其他模块将其保存为长期回调或另行串联同一协议。退出时不覆盖他人接管的槽位，并不等于能安全改写未知模块的私有回调链。
 - QEMU 内安全启动等 OVMF 专用菜单也可能因没有精确映射而保留英文；本轮已列页面通过不能外推为所有未知页面通过。
-- QEMU/OVMF 没有目标机的实际 CBS/PBS 菜单；修复后仍须在目标机逐页检查字体、列宽、语言和动态菜单。
+- 普通 QEMU/OVMF 预览没有目标机的 CBS/PBS 菜单；OEM 入口可回放指定 BIOS 原始 IFR，但使用模拟内存且不执行 OEM 驱动。修复后仍须在目标机逐页检查字体、列宽、语言和动态菜单。
 - 预览仅在临时副本中跳过 UiApp 调试断言入口，调整 OVMF 帮助包并修复其 DisplayEngine 列宽指令；不改原始输入或磁盘上的 OVMF。
 - 某些固件静态流程仍有固定包长约束和有意保留的填充。不要批量清理 CSV 空白、字段内换行或格式占位符。

@@ -24,5 +24,7 @@ jobs:
             gcc -Wall -Wextra -Werror -fshort-wchar -I src -I /tmp -I /usr/include/efi -I /usr/include/efi/x86_64 "tests/runtime_${probe}_probe.c" -o "/tmp/runtime_${probe}_probe"
             "/tmp/runtime_${probe}_probe"
           done
+          gcc -Wall -Wextra -Werror -fshort-wchar -I /usr/include/efi -I /usr/include/efi/x86_64 tests/oem_forms_preview_probe.c -o /tmp/oem_forms_preview_probe
+          /tmp/oem_forms_preview_probe
       - run: python src/verify_preview.py
       - run: git diff --exit-code -- docs/validation/font-pixels.json
