@@ -17,5 +17,12 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest discover -s tests -v
+      - run: sudo apt-get update && sudo apt-get install -y gnu-efi
+      - run: |
+          python src/runtime_strings.py --table i18n/*.csv --out /tmp/runtime_strings.h
+          for probe in console font hii_restore hii_read; do
+            gcc -Wall -Wextra -Werror -fshort-wchar -I src -I /tmp -I /usr/include/efi -I /usr/include/efi/x86_64 "tests/runtime_${probe}_probe.c" -o "/tmp/runtime_${probe}_probe"
+            "/tmp/runtime_${probe}_probe"
+          done
       - run: python src/verify_preview.py
       - run: git diff --exit-code -- docs/validation/font-pixels.json

@@ -4,6 +4,7 @@
 #include <efi.h>
 
 typedef EFI_STATUS (EFIAPI *RT_PACKAGE_NOTIFY)(UINT8, const EFI_GUID *, const void *, EFI_HANDLE, UINTN);
+typedef EFI_STATUS (EFIAPI *RT_GET_STRING)(const void *, const CHAR8 *, EFI_HANDLE, UINT16, CHAR16 *, UINTN *, void **);
 
 typedef struct {
     void *NewPackageList;
@@ -17,7 +18,7 @@ typedef struct {
 
 typedef struct {
     void *NewString;
-    EFI_STATUS (EFIAPI *GetString)(const void *, const CHAR8 *, EFI_HANDLE, UINT16, CHAR16 *, UINTN *, void **);
+    RT_GET_STRING GetString;
     EFI_STATUS (EFIAPI *SetString)(const void *, EFI_HANDLE, UINT16, const CHAR8 *, const CHAR16 *, const void *);
     EFI_STATUS (EFIAPI *GetLanguages)(const void *, EFI_HANDLE, CHAR8 *, UINTN *);
     void *GetSecondaryLanguages;
@@ -55,11 +56,102 @@ static UINTN gRuntimeRestoreBytes;
 static BOOLEAN gRuntimeBusy;
 static UINTN gRuntimeChanged;
 static UINTN gRuntimeFailures;
+static RT_GET_STRING gRuntimeOriginalGetString;
+static CHAR16 *gRuntimeReadText;
+static BOOLEAN gRuntimeReadBusy;
 
 static BOOLEAN RuntimeTextEqual(const CHAR16 *a, const CHAR16 *b)
 {
     while (*a && *a == *b) { a++; b++; }
     return *a == *b;
+}
+
+static EFI_STATUS RuntimeRawGetString(const void *self, const CHAR8 *language, EFI_HANDLE handle,
+                                      UINT16 id, CHAR16 *text, UINTN *size, void **font)
+{
+    RT_GET_STRING read = gRuntimeOriginalGetString ? gRuntimeOriginalGetString : gRuntimeString->GetString;
+    return read(self, language, handle, id, text, size, font);
+}
+
+static CHAR16 RuntimeSourceUnit(const CHAR16 **source)
+{
+    CHAR16 unit = *(*source)++;
+    if (unit == '\r') {
+        if (**source == '\n') (*source)++;
+        return '\n';
+    }
+    return unit;
+}
+
+static INTN RuntimeCompareSource(const CHAR16 *a, const CHAR16 *b)
+{
+    for (;;) {
+        CHAR16 first = RuntimeSourceUnit(&a), second = RuntimeSourceUnit(&b);
+        if (first != second) return first < second ? -1 : 1;
+        if (!first) return 0;
+    }
+}
+
+static const RT_TRANSLATION *RuntimeLookupText(UINT16 id, const CHAR16 *source)
+{
+    if (id <= RUNTIME_MAX_STRING_ID) {
+        for (UINTN index = gRuntimeOffsets[id]; index < gRuntimeOffsets[id + 1]; index++) {
+            if (RuntimeTextEqual(source, gRuntimeTranslations[index].Source))
+                return &gRuntimeTranslations[index];
+        }
+    }
+    UINTN first = 0, last = RUNTIME_SOURCE_COUNT;
+    while (first < last) {
+        UINTN middle = first + (last - first) / 2;
+        const RT_TRANSLATION *entry = &gRuntimeTranslations[gRuntimeSourceIndex[middle]];
+        INTN compared = RuntimeCompareSource(source, entry->Source);
+        if (!compared) return entry;
+        if (compared < 0) last = middle;
+        else first = middle + 1;
+    }
+    return 0;
+}
+
+static EFI_STATUS EFIAPI RuntimeReadGetString(const void *self, const CHAR8 *language, EFI_HANDLE handle,
+                                              UINT16 id, CHAR16 *text, UINTN *size, void **font)
+{
+    RT_GET_STRING read = gRuntimeOriginalGetString;
+    if (!read) return EFI_NOT_STARTED;
+    if (gRuntimeReadBusy || !gRuntimeReadText || !self || !language || !handle || !id || !size || (!text && *size))
+        return read(self, language, handle, id, text, size, font);
+    gRuntimeReadBusy = TRUE;
+    UINTN sourceSize = RUNTIME_SOURCE_BYTES;
+    void *sourceFont = 0;
+    EFI_STATUS status = read(self, language, handle, id, gRuntimeReadText, &sourceSize,
+                             font && text && *size ? &sourceFont : 0);
+    if (EFI_ERROR(status) && status != EFI_BUFFER_TOO_SMALL) {
+        if (sourceFont) gRuntimeBs->FreePool(sourceFont);
+        gRuntimeReadBusy = FALSE;
+        return status;
+    }
+    if (status != EFI_SUCCESS || sourceSize < sizeof(CHAR16) || sourceSize > RUNTIME_SOURCE_BYTES ||
+        sourceSize % sizeof(CHAR16) || gRuntimeReadText[sourceSize / sizeof(CHAR16) - 1]) goto original;
+    const RT_TRANSLATION *entry = RuntimeLookupText(id, gRuntimeReadText);
+    if (!entry) goto original;
+    UINTN length = 0;
+    while (entry->Translation[length]) length++;
+    UINTN required = (length + 1) * sizeof(CHAR16);
+    if (*size < required) {
+        *size = required;
+        if (sourceFont) gRuntimeBs->FreePool(sourceFont);
+        gRuntimeReadBusy = FALSE;
+        return EFI_BUFFER_TOO_SMALL;
+    }
+    gRuntimeBs->CopyMem(text, (void *)entry->Translation, required);
+    *size = required;
+    if (font) *font = sourceFont;
+    gRuntimeReadBusy = FALSE;
+    return EFI_SUCCESS;
+original:
+    if (sourceFont) gRuntimeBs->FreePool(sourceFont);
+    status = read(self, language, handle, id, text, size, font);
+    gRuntimeReadBusy = FALSE;
+    return status;
 }
 
 static RT_CHANGE *RuntimeFindChange(EFI_HANDLE handle, UINT16 id, const CHAR8 *language)
@@ -101,7 +193,7 @@ static void RuntimeTranslateHandle(EFI_HANDLE handle)
             UINTN first = gRuntimeOffsets[id], last = gRuntimeOffsets[id + 1];
             if (first == last) continue;
             UINTN sourceSize = RUNTIME_SOURCE_BYTES;
-            status = gRuntimeString->GetString(gRuntimeString, language, handle, (UINT16)id, source, &sourceSize, 0);
+            status = RuntimeRawGetString(gRuntimeString, language, handle, (UINT16)id, source, &sourceSize, 0);
             if (EFI_ERROR(status)) continue;
             for (UINTN index = first; index < last; index++) {
                 const RT_TRANSLATION *entry = &gRuntimeTranslations[index];
@@ -172,6 +264,8 @@ static EFI_STATUS EFIAPI RuntimePackageAdded(UINT8 type, const EFI_GUID *guid, c
 
 static void RuntimeHiiStop(void)
 {
+    if (gRuntimeOriginalGetString && gRuntimeString->GetString == RuntimeReadGetString)
+        gRuntimeString->GetString = gRuntimeOriginalGetString;
     for (UINTN index = 0; index < 2; index++) {
         if (gRuntimeNotify[index]) {
             gRuntimeDb->UnregisterPackageNotify(gRuntimeDb, gRuntimeNotify[index]);
@@ -191,8 +285,8 @@ static void RuntimeHiiStop(void)
         RT_CHANGE *change = gRuntimeChanges;
         gRuntimeChanges = change->Next;
         UINTN size = gRuntimeRestoreBytes;
-        EFI_STATUS status = gRuntimeString->GetString(gRuntimeString, change->Language, change->Handle,
-                                                      change->Entry->Id, gRuntimeRestoreText, &size, 0);
+        EFI_STATUS status = RuntimeRawGetString(gRuntimeString, change->Language, change->Handle,
+                                                change->Entry->Id, gRuntimeRestoreText, &size, 0);
         // Keep third-party updates and ignore packages removed during the session.
         if (!EFI_ERROR(status) && RuntimeTextEqual(gRuntimeRestoreText, change->Entry->Translation)) {
             status = gRuntimeString->SetString(gRuntimeString, change->Handle, change->Entry->Id,
@@ -206,10 +300,17 @@ static void RuntimeHiiStop(void)
         gRuntimeRestoreText = 0;
     }
     gRuntimeRestoreBytes = 0;
+    if (gRuntimeReadText) {
+        gRuntimeBs->FreePool(gRuntimeReadText);
+        gRuntimeReadText = 0;
+    }
+    gRuntimeOriginalGetString = 0;
+    gRuntimeReadBusy = FALSE;
 }
 
 static EFI_STATUS RuntimeHiiStart(EFI_BOOT_SERVICES *bs)
 {
+    if (gRuntimeOriginalGetString) return EFI_ALREADY_STARTED;
     EFI_GUID databaseGuid = {0xef9fc172,0xa1b2,0x4693,{0xb3,0x27,0x6d,0x32,0xfc,0x41,0x60,0x42}};
     EFI_GUID stringGuid = {0x0fd96974,0x23aa,0x4cdc,{0xb9,0xcb,0x98,0xd1,0x77,0x50,0x32,0x2a}};
     gRuntimeBs = bs;
@@ -226,6 +327,8 @@ static EFI_STATUS RuntimeHiiStart(EFI_BOOT_SERVICES *bs)
     }
     status = bs->AllocatePool(EfiBootServicesData, gRuntimeRestoreBytes, (void **)&gRuntimeRestoreText);
     if (EFI_ERROR(status)) { gRuntimeRestoreBytes = 0; return status; }
+    status = bs->AllocatePool(EfiBootServicesData, RUNTIME_SOURCE_BYTES, (void **)&gRuntimeReadText);
+    if (EFI_ERROR(status)) { RuntimeHiiStop(); return status; }
     status = bs->CreateEvent(EVT_NOTIFY_SIGNAL, TPL_CALLBACK, RuntimeProcessPending, 0, &gRuntimeEvent);
     if (EFI_ERROR(status)) { RuntimeHiiStop(); return status; }
     status = gRuntimeDb->RegisterPackageNotify(gRuntimeDb, 0x04, 0, RuntimePackageAdded, 0x01, &gRuntimeNotify[0]);
@@ -247,6 +350,10 @@ static EFI_STATUS RuntimeHiiStart(EFI_BOOT_SERVICES *bs)
     }
     if (status == EFI_NOT_FOUND) status = EFI_SUCCESS;
     if (EFI_ERROR(status)) RuntimeHiiStop();
+    else {
+        gRuntimeOriginalGetString = gRuntimeString->GetString;
+        gRuntimeString->GetString = RuntimeReadGetString;
+    }
     return status;
 }
 

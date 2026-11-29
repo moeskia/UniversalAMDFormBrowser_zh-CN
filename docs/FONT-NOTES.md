@@ -49,12 +49,16 @@
 
 U 盘重建包还需支持固件运行时 `NewString/SetString`：在 `preserve_width=False` 分支，将剩余空间编码为零计数 SKIP 块放在物理 END 前，使 END 保持在包末尾。若只在 END 后填零，后续新字符串可能落入读取流程看不到的区域。这项 END 对齐不增减字符串 ID；默认 OEM BIOS 路径保留原布局，现有两份镜像的哈希未因本轮变化而改变。
 
-设备管理器里的许多条目与说明来自设备原有的固件 HII 包，不在 U 盘 UiApp/DisplayEngine 内。为此，`runtime_strings.py` 从翻译表生成当前 **4240 条“字符串 ID + 完整原文”精确映射**，`runtime_hii.h` 在启动器内更新内存 HII 字符串：
+设备管理器里的许多条目与说明来自设备原有的固件 HII 包，不在 U 盘 UiApp/DisplayEngine 内。`runtime_strings.py` 生成 **4240 条“字符串 ID + 完整原文”映射**和 **3415 条无歧义完整原文回退**，`runtime_hii.h` 同时处理已有包和读取时生成的文本：
 
 1. 枚举并处理启动前已存在的字符串包；
 2. 监听字符串包的 NEW/ADD 通知，将句柄排队；
-3. 退出 HII 数据库通知锁后调用 `HiiString.GetString/SetString`，只替换 ID 和完整原文均匹配的文本；
-4. 当前跳过 2 个有多种译法的歧义键，未匹配原文保持不动。
+3. 退出 HII 数据库通知锁后调用原始 `HiiString.GetString/SetString`，仅写入 ID 和完整原文均匹配的文本，保存可逐字节恢复的原文；
+4. 启动末尾接管 `GetString`：优先查 ID／完整原文，再二分查无歧义全文索引。不同 ID（包括 60000 等高 ID）、直接 `NewString/SetString` 更新后不发包通知的文本也能在读取时得到译文；
+5. 首次尺寸查询返回含宽窄控制字符和 NUL 的最终译文字节数，兼容只分配一次的两步读取；私有 FontInfo 仅在成功时交付，错误和缓冲不足时释放，读取有防重入保护；
+6. 退出时先恢复仍由本会话占用的读取入口，再撤销本会话写入且尚未被外部更改的译文，释放缓冲区。读取回退自身不写数据库。
+
+全文回退只将 CRLF 和裸 CR 视为 LF；不会 trim、折叠空格、改变大小写或做子串替换。源字符串在生成头和数据库中保留原始换行，旧批量写入及退出恢复仍作逐字节比较。ID 映射跳过 2 个歧义键；全文回退排除 110 个歧义原文，以及 `English`、`Standard English` 语言自名（两组有重叠）。未改动译文也参与歧义审核，避免另一处要求保留英文的文本被全局替换。
 
 汉化层只更新 **RAM 中的 HII 字符串**，不刷写 BIOS，不写配置变量；重启后须再次经 U 盘启动器加载。UMAF 自身修改或保存选项仍可能改变设备配置，不能把内存汉化机制理解为整个程序都不会写设置。
 
@@ -77,7 +81,7 @@ U 盘重建包还需支持固件运行时 `NewString/SetString`：在 `preserve_
 1. 从当前加载镜像所在 FAT 根目录读取 `BootCore.efi`，并及时关闭文件和释放读取缓冲区；
 2. 完整导出原 simple-font 专用列表及其 DriverHandle，所有备份和新包分配成功后才移除原字体并注册新字体；混装其他 HII 类型时在移除前拒绝启动；
 3. 启用运行时 HII 汉化与控制台宽度兼容层，链式启动原版核心；
-4. 核心返回后停止通知，恢复仍保持本会话译文的动态字符串，保留外部后续更新；恢复控制台入口，移除注入字体并重新注册原字体列表。字体替换中途失败也会回滚已移除项。
+4. 核心返回后撤销 HII 读取入口、停止通知，恢复仍保持本会话译文的动态字符串，保留外部后续更新；恢复控制台入口，移除注入字体并重新注册原字体列表。字体替换中途失败也会回滚已移除项。
 
 “继续”会退出当前 UMAF 会话，不是进入下一层设置。正常 U 盘退出后由固件继续引导。QEMU 预览未挂系统盘，且临时 OVMF 帮助文字在启动前已经被改写并缓存，不能把它当作 UMAF 返回后的正常中文菜单。因此预览脚本仅在临时 FAT 创建 `UMAF_PREVIEW`，包装器只在核心正常返回且清理成功后调用 `EfiResetShutdown` 结束预览；正式交付目录、清单及 ZIP 不包含该标记。
 
@@ -90,7 +94,9 @@ U 盘重建包还需支持固件运行时 `NewString/SetString`：在 `preserve_
 ## 验证范围
 
 - Python 测试覆盖字体记录、图形字符衔接、全部译文字形覆盖、宽度/控制字符、HII 包重建与精确映射/歧义处理。
-- `tests/runtime_hii_probe.c` 使用 QEMU 的真实 HII 协议检查既有包 `EARLY`、新包 `NEW`、增加包 `ADD` 和未匹配 `UNKNOWN`，并检查重建包的 `NEW_STRING/SET_STRING`；本轮这些探针检查已通过，包含 END 对齐前后的正负对照。
+- `tests/runtime_hii_probe.c` 使用 QEMU 的真实 HII 协议检查既有包 `EARLY`、新包 `NEW`、增加包 `ADD` 和未匹配 `UNKNOWN`，并检查重建包的 `NEW_STRING/SET_STRING`、高 ID 60000/60001 的精确尺寸查询、直接更新后的全文回退及原始数据库不变；退出恢复及再次启动也已通过。
+- `tests/runtime_hii_read_probe.c` 以合法最高 ID 65535 逐项核对全部 3415 条回退、UTF-16 索引顺序和数据库原文不变，并检查译文增长/缩短、CRLF/LF/CR、歧义、语言自名、空格/大小写、FontInfo 释放、OOM、重入及入口恢复。
+- `tests/make_firmware_hii_fixture.py` 从指定原 BIOS 重提 28 个未改动的 en-US 包，使用按模块／包偏移／ID 定位的 CSV 加 `console_text()` 作为独立期望，不调用运行时查找函数；生成头只放临时目录，不提交固件字节。`tests/runtime_firmware_hii_probe.c` 将原包注册到 QEMU 的真实 HII 数据库，4912 条原始字符串的基线、译文两步精确读取及退出恢复均已通过。4076 项输出变化包括 4074 项文本翻译和 2 项原本为中文的名称宽度编码；其中 45 条换行差异说明为 CBS 42 条、PBS 3 条。生成头重复提取逐字节相同，记录见 [runtime-hii-firmware.json](validation/runtime-hii-firmware.json)。该测试不执行 AMD/OEM 驱动和菜单回调。
 - `tests/runtime_console_probe.c` 检查宽度控制补回、宽/窄字格、重入、失败返回和临时内存释放等控制台兼容边界。`runtime_hii_restore_probe.c` 检查双语言恢复、备份 OOM、写入失败和外部更新保留；`runtime_font_probe.c` 检查字体备份、驱动绑定、失败回滚及混装列表拒绝。本轮原生故障探针和真实 QEMU HII/字体启停验证均已通过。
 - `capture.ps1` 抓取首页、语言列表、设备管理器和 RAM 磁盘条目说明，保存 `docs/previews/umaf-main.png`、`umaf-language.png`、`umaf-detail.png`、`umaf-device-manager.png`、`umaf-ram-disk.png` 和 `umaf-continue.png`。抓图仅移动高亮、不保存设置。
 - 本轮已完成 QEMU/OVMF 首页、语言列表、设备页和 RAM 说明回归；`verify_preview.py` 对相应文字、箭头、边框四角及语言高亮值逐像素核对，报告写入 `docs/validation/font-pixels.json`。其中新增“继续”高亮的像素检查，抓图脚本还核对选择后 QEMU 正常关闭、退出码为 0。这些固定布局及退出检查不能代替实体机菜单验收。
@@ -100,6 +106,7 @@ U 盘重建包还需支持固件运行时 `NewString/SetString`：在 `preserve_
 ## 已知限制
 
 - 不同 BIOS 的字符串 ID、原文和包注册方式可能不同。只有精确命中的文本会翻译，不保证任意主板/版本的完整中文。
+- 读取层只处理经过 `HiiString.GetString` 的文本；直接 `OutputString` 的 PE 文本不会因此自动翻译。`AMD CBS`、`AMD PBS` 等缩写按译表原样保留。
 - QEMU 内安全启动等 OVMF 专用菜单也可能因没有精确映射而保留英文；本轮已列页面通过不能外推为所有未知页面通过。
 - QEMU/OVMF 没有目标机的实际 CBS/PBS 菜单；修复后仍须在目标机逐页检查字体、列宽、语言和动态菜单。
 - 预览仅在临时副本中跳过 UiApp 调试断言入口，调整 OVMF 帮助包并修复其 DisplayEngine 列宽指令；不改原始输入或磁盘上的 OVMF。

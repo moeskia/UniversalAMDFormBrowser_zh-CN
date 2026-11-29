@@ -33,11 +33,11 @@ static UINTN ProbeString(UINT8 *p, const CHAR16 *text)
     return size + 1;
 }
 
-static UINT8 *ProbePackage(UINT32 seed, const CHAR16 *source)
+static UINT8 *ProbePackage(UINT32 seed, const CHAR16 *source, UINT16 id)
 {
     const CHAR16 *help = L"Press <Enter> to add/remove RAM disks.";
     UINTN packageSize = 52 + 1 + (ProbeLength(L"English") + 1) * 2 + 1 +
-                        (ProbeLength(source) + 1) * 2 + 1 + (ProbeLength(help) + 1) * 2 + 1;
+                        (ProbeLength(source) + 1) * 2 + 1 + (ProbeLength(help) + 1) * 2 + 1 + (id > 2 ? 3 : 0);
     UINTN size = 20 + packageSize + 4;
     UINT8 *buffer = 0;
     if (EFI_ERROR(gRuntimeBs->AllocatePool(EfiBootServicesData, size, (void **)&buffer))) return 0;
@@ -52,6 +52,11 @@ static UINT8 *ProbePackage(UINT32 seed, const CHAR16 *source)
     gRuntimeBs->CopyMem(package + 46, "en-US", 6);
     UINTN offset = 52;
     offset += ProbeString(package + offset, L"English");
+    if (id > 2) {
+        package[offset++] = 0x21;
+        package[offset++] = (UINT8)(id - 2);
+        package[offset++] = (UINT8)((id - 2) >> 8);
+    }
     offset += ProbeString(package + offset, source);
     offset += ProbeString(package + offset, help);
     package[offset] = 0;
@@ -79,18 +84,41 @@ static BOOLEAN ProbeText(EFI_HANDLE handle, UINT16 id, const CHAR16 *expected)
     return !EFI_ERROR(status) && RuntimeTextEqual(actual, expected);
 }
 
+static BOOLEAN ProbeExactRead(EFI_HANDLE handle, UINT16 id, const CHAR16 *expected)
+{
+    UINTN size = 0, expectedSize = (ProbeLength(expected) + 1) * sizeof(CHAR16);
+    EFI_STATUS status = gRuntimeString->GetString(gRuntimeString, (const CHAR8 *)"en-US", handle, id, 0, &size, 0);
+    if (status != EFI_BUFFER_TOO_SMALL || size != expectedSize) return FALSE;
+    CHAR16 *actual = 0;
+    if (EFI_ERROR(gRuntimeBs->AllocatePool(EfiBootServicesData, size, (void **)&actual))) return FALSE;
+    status = gRuntimeString->GetString(gRuntimeString, (const CHAR8 *)"en-US", handle, id, actual, &size, 0);
+    BOOLEAN matched = !EFI_ERROR(status) && size == expectedSize && RuntimeTextEqual(actual, expected);
+    gRuntimeBs->FreePool(actual);
+    return matched;
+}
+
+static BOOLEAN ProbeRawText(EFI_HANDLE handle, UINT16 id, const CHAR16 *expected)
+{
+    CHAR16 actual[256];
+    UINTN size = sizeof(actual);
+    EFI_STATUS status = RuntimeRawGetString(gRuntimeString, (const CHAR8 *)"en-US", handle, id, actual, &size, 0);
+    return !EFI_ERROR(status) && RuntimeTextEqual(actual, expected);
+}
+
 EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
 {
     (void)image;
     EFI_GUID guid = {0xef9fc172,0xa1b2,0x4693,{0xb3,0x27,0x6d,0x32,0xfc,0x41,0x60,0x42}};
     RT_DATABASE *database = 0;
-    EFI_HANDLE early = 0, late = 0, unknown = 0, rebuilt = 0;
+    EFI_HANDLE early = 0, late = 0, unknown = 0, rebuilt = 0, high = 0;
+    const CHAR16 *ram = L"RAM \xfff1\x78c1\x76d8\x914d\x7f6e\xfff0";
+    const CHAR16 *help = L"\xfff1\x6309\xfff0 <Enter> \xfff1\x6dfb\x52a0\x6216\x79fb\x9664\xfff0 RAM \xfff1\x78c1\x76d8\x3002\xfff0";
     gRuntimeBs = st->BootServices;
     if (EFI_ERROR(gRuntimeBs->LocateProtocol(&guid, 0, (void **)&database))) goto fail;
     PROBE_NEW add = (PROBE_NEW)database->NewPackageList;
     PROBE_UPDATE update = (PROBE_UPDATE)database->UpdatePackageList;
     PROBE_REMOVE remove = (PROBE_REMOVE)database->RemovePackageList;
-    UINT8 *package = ProbePackage(0x29390001, L"RAM Disk Configuration");
+    UINT8 *package = ProbePackage(0x29390001, L"RAM Disk Configuration", 2);
     if (!package) goto fail;
     EFI_STATUS status = add(database, package, 0, &early);
     gRuntimeBs->FreePool(package);
@@ -98,13 +126,13 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
     if (EFI_ERROR(RuntimeHiiStart(gRuntimeBs))) goto fail;
     if (!ProbeTranslated(early, L"RAM Disk Configuration")) goto fail;
     ProbeReport("RUNTIME EARLY PASS\n");
-    package = ProbePackage(0x29390002, L"RAM Disk Configuration");
+    package = ProbePackage(0x29390002, L"RAM Disk Configuration", 2);
     if (!package) goto fail;
     status = add(database, package, 0, &late);
     gRuntimeBs->FreePool(package);
     if (EFI_ERROR(status) || !ProbeTranslated(late, L"RAM Disk Configuration")) goto fail;
     ProbeReport("RUNTIME NEW_PACK PASS\n");
-    package = ProbePackage(0x29390002, L"RAM Disk Configuration");
+    package = ProbePackage(0x29390002, L"RAM Disk Configuration", 2);
     if (!package) goto fail;
     status = update(database, late, package);
     gRuntimeBs->FreePool(package);
@@ -116,12 +144,19 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
     }
     if (backups != 1) goto fail;
     ProbeReport("RUNTIME BACKUP DEDUP PASS\n");
-    package = ProbePackage(0x29390003, L"KEEP UNKNOWN SOURCE");
+    package = ProbePackage(0x29390003, L"KEEP UNKNOWN SOURCE", 2);
     if (!package) goto fail;
     status = add(database, package, 0, &unknown);
     gRuntimeBs->FreePool(package);
     if (EFI_ERROR(status) || !ProbeTranslated(unknown, L"KEEP UNKNOWN SOURCE")) goto fail;
     ProbeReport("RUNTIME UNKNOWN SOURCE PASS\n");
+    package = ProbePackage(0x29390005, L"RAM Disk Configuration", 60000);
+    if (!package) goto fail;
+    status = add(database, package, 0, &high);
+    gRuntimeBs->FreePool(package);
+    if (EFI_ERROR(status) || !ProbeExactRead(high, 60000, ram) || !ProbeExactRead(high, 60001, help) ||
+        !ProbeRawText(high, 60000, L"RAM Disk Configuration")) goto fail;
+    ProbeReport("RUNTIME HIGH ID EXACT SIZE PASS\n");
     UINTN fixtureSize = 20 + sizeof(gProbeRebuiltPackage) + 4;
     if (EFI_ERROR(gRuntimeBs->AllocatePool(EfiBootServicesData, fixtureSize, (void **)&package))) goto fail;
     gRuntimeBs->SetMem(package, fixtureSize, 0);
@@ -147,19 +182,32 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
     status = gRuntimeString->GetString(gRuntimeString, (const CHAR8 *)"en-US", rebuilt, newId, dynamic, &dynamicSize, 0);
     if (EFI_ERROR(status) || !RuntimeTextEqual(dynamic, L"UPDATED STRING VISIBLE")) goto fail;
     ProbeReport("RUNTIME REBUILT SET_STRING PASS\n");
+    UINT16 liveId = 0;
+    status = newString(gRuntimeString, rebuilt, &liveId, (const CHAR8 *)"en-US", 0, L"RAM Disk Configuration", 0);
+    if (EFI_ERROR(status) || liveId != 4 || !ProbeExactRead(rebuilt, liveId, ram) ||
+        !ProbeRawText(rebuilt, liveId, L"RAM Disk Configuration")) goto fail;
+    ProbeReport("RUNTIME LIVE NEW_STRING TRANSLATION PASS\n");
+    status = gRuntimeString->SetString(gRuntimeString, rebuilt, liveId, (const CHAR8 *)"en-US",
+                                         L"Press <Enter> to add/remove RAM disks.", 0);
+    if (EFI_ERROR(status) || !ProbeExactRead(rebuilt, liveId, help) ||
+        !ProbeRawText(rebuilt, liveId, L"Press <Enter> to add/remove RAM disks.")) goto fail;
+    ProbeReport("RUNTIME LIVE SET_STRING TRANSLATION PASS\n");
     status = gRuntimeString->SetString(gRuntimeString, early, 2, (const CHAR8 *)"en-US", L"EXTERNAL UPDATE", 0);
     if (EFI_ERROR(status)) goto fail;
     if (EFI_ERROR(remove(database, unknown))) goto fail;
     unknown = 0;
     RuntimeHiiStop();
     if (!ProbeText(late, 2, L"RAM Disk Configuration") ||
-        !ProbeText(late, 3, L"Press <Enter> to add/remove RAM disks.")) goto fail;
+        !ProbeText(late, 3, L"Press <Enter> to add/remove RAM disks.") ||
+        !ProbeText(high, 60000, L"RAM Disk Configuration") ||
+        !ProbeText(rebuilt, liveId, L"Press <Enter> to add/remove RAM disks.")) goto fail;
     ProbeReport("RUNTIME RESTORE ORIGINAL PASS\n");
     if (!ProbeText(early, 2, L"EXTERNAL UPDATE") ||
         !ProbeText(rebuilt, newId, L"UPDATED STRING VISIBLE")) goto fail;
     ProbeReport("RUNTIME KEEP EXTERNAL UPDATE PASS\n");
     if (gRuntimeChanges || gRuntimePending || gRuntimeRestoreText || gRuntimeRestoreBytes ||
-        gRuntimeNotify[0] || gRuntimeNotify[1] || gRuntimeEvent) goto fail;
+        gRuntimeNotify[0] || gRuntimeNotify[1] || gRuntimeEvent ||
+        gRuntimeReadText || gRuntimeOriginalGetString || gRuntimeReadBusy) goto fail;
     ProbeReport("RUNTIME RESTORE CLEANUP PASS\n");
     if (EFI_ERROR(RuntimeHiiStart(gRuntimeBs)) || !ProbeTranslated(late, L"RAM Disk Configuration")) goto fail;
     RuntimeHiiStop();
@@ -168,6 +216,7 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
     remove(database, early);
     remove(database, late);
     remove(database, rebuilt);
+    remove(database, high);
     ProbeReport("RUNTIME ALL PASS\n");
     for (;;) __asm__ volatile ("hlt");
 fail:

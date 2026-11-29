@@ -1,0 +1,20 @@
+{
+  "bios": "inputs/bios/M6501RMAS.313",
+  "bios_sha256": "e0e2c51da5b47b19809867339d331a341de84e5443b39870c4936ea0cab0454e",
+  "fixture_sha256": "9a4f136e3dccbbbef332995b32c91247176deb1382d67fd755788646706f8879",
+  "fixture_reproduced_exactly": true,
+  "packages": 28,
+  "original_strings": 4912,
+  "translations": 4076,
+  "newline_translations": 45,
+  "source_oracle": "scoped CSV rows plus uefi_text.console_text; CRLF/CR folded only for source validation; no runtime lookup helper",
+  "qemu_log": "FIRMWARE ORIGINAL PACKAGES 28\nFIRMWARE ORIGINAL STRINGS PASS 4912\nFIRMWARE TRANSLATIONS PASS 4076\nFIRMWARE CRLF HELP PASS 45\nFIRMWARE TWO STEP GET_STRING PASS 4912\nFIRMWARE ORIGINAL RESTORE PASS 4912\nFIRMWARE CLEANUP PASS\nFIRMWARE ALL PASS\n",
+  "efi_sha256": "bebcffcbff250eeea476a95fd06a59b3c10f8f3381291a0b409f4dbbfc064195",
+  "test_date": "2026-11-29",
+  "scope": "Unmodified target BIOS string packages replayed through real QEMU/OVMF HII; no OEM driver execution or physical menu display validation.",
+  "text_translation_changes": 4074,
+  "width_control_only_changes": 2,
+  "runtime_hii_sha256": "cb4877bb86de1aafa6f47fcbfe0c14ea536a77e3e08cad13a704d63d65564f34",
+  "runtime_dictionary_sha256": "bdbe9b2d0f27ced21f32883bb55379181e76a1650399163aa40918ce26711072",
+  "runtime_probe_log": "RUNTIME EARLY PASS\nRUNTIME NEW_PACK PASS\nRUNTIME ADD_PACK PASS\nRUNTIME BACKUP DEDUP PASS\nRUNTIME UNKNOWN SOURCE PASS\nRUNTIME HIGH ID EXACT SIZE PASS\nRUNTIME REBUILT NEW_STRING PASS\nRUNTIME REBUILT SET_STRING PASS\nRUNTIME LIVE NEW_STRING TRANSLATION PASS\nRUNTIME LIVE SET_STRING TRANSLATION PASS\nRUNTIME RESTORE ORIGINAL PASS\nRUNTIME KEEP EXTERNAL UPDATE PASS\nRUNTIME RESTORE CLEANUP PASS\nRUNTIME RESTART PASS\nRUNTIME ALL PASS\n"
+}
